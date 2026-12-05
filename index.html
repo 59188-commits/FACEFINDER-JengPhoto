@@ -22,6 +22,9 @@ p.sub{color:var(--muted);margin-bottom:20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;max-width:480px;margin:0 auto 16px}
 label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}
 textarea{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:300 14px/1.7 Kanit,sans-serif;margin-bottom:14px;resize:vertical}
+select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:400 15px Kanit,sans-serif;margin-bottom:14px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:90px;margin:8px 0 4px}.bars i{flex:1;background:var(--gold);border-radius:3px 3px 0 0;min-height:2px}
+.list{list-style:none;font-size:14px}.list li{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:7px 0}
 input[type=range]{width:100%;accent-color:var(--gold)}
 .hint{font-size:13px;color:var(--muted);margin:-4px 0 14px;overflow-wrap:anywhere}
 details{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-weight:500;color:var(--gold);padding:4px 0}details form{margin-top:14px}
@@ -61,7 +64,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 .chips button[aria-pressed=false]{background:transparent;color:var(--text);border-color:var(--line)}
 .tile .more,.tile .soft{position:absolute;left:8px;top:8px;font-size:12px;background:#000c;padding:2px 9px;border-radius:6px;color:var(--text)}
 .tile .more{background:var(--gold);color:#17130a;font-weight:500;padding:5px 11px}
-.tile .soft{top:auto;bottom:56px;color:#ffc9a8}
+.tile .soft{top:44px;color:#ffc9a8}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -83,6 +86,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 
 <section id="vScan" hidden>
   <div class="card">
+    <div id="albumBox" hidden><label for="album">เลือกงาน</label><select id="album"></select></div>
     <div class="cam"><video id="video" playsinline muted autoplay></video><div class="frame"></div></div>
     <div class="msg" id="mScan" role="status"></div>
     <div class="row"><button id="shot" disabled>สแกนใบหน้า</button></div>
@@ -96,6 +100,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
   <p class="sub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
   <div class="row" style="max-width:480px"><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
   <div id="tools">
+    <select id="albumResult" aria-label="เลือกงาน" style="max-width:480px;margin:14px 0 0" hidden></select>
     <div class="chips" id="kinds" role="group" aria-label="กรองตามจำนวนคน"></div>
     <div class="chips"><button id="tSimilar" aria-pressed="true">รวมรูปคล้ายกัน</button><button id="tBlur" aria-pressed="true">ย้ายรูปเบลอไปท้าย</button></div>
     <p class="hint" id="shown" style="margin:8px 0 0"></p>
@@ -121,6 +126,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
         <summary>ตั้งค่าระบบ</summary>
         <form id="fSet">
           <label class="check"><input type="checkbox" id="cOpen"><span>เปิดให้ผู้ใช้ค้นหารูป</span></label>
+          <label class="check"><input type="checkbox" id="cMark"><span>ใส่ลายน้ำ Jeng Photo ตอนบันทึกรูป (ใช้เฉพาะรูปที่คุณมีสิทธิ์)</span></label>
           <label for="cFolder">ลิงก์โฟลเดอร์รูป (บรรทัดละหนึ่งโฟลเดอร์)</label><textarea id="cFolder" rows="5" required autocomplete="off" spellcheck="false"></textarea>
           <p class="hint" id="cFolderName" style="white-space:pre-line"></p>
           <label for="cThr">ความเข้มงวดในการจับคู่ใบหน้า <b id="cThrVal"></b></label>
@@ -133,6 +139,17 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
           <div class="row"><button type="button" class="ghost" id="cClear">ล้างดัชนีและประมวลผลใหม่ทั้งหมด</button></div>
           <div class="msg" id="mSet" role="status"></div>
         </form>
+      </details>
+      <details id="statsBox">
+        <summary>สถิติการใช้งาน</summary>
+        <div class="stats"><div><strong id="nSearch">0</strong>ค้นหา</div><div><strong id="nFound">0</strong>เจอรูป</div><div><strong id="nSaved">0</strong>บันทึกรูป</div></div>
+        <select id="range" aria-label="ช่วงเวลา"><option value="1">วันนี้</option><option value="7" selected>7 วันล่าสุด</option><option value="30">30 วันล่าสุด</option></select>
+        <p class="hint" style="margin:0">จำนวนการค้นหาต่อวัน 14 วันล่าสุด</p>
+        <div class="bars" id="bars" role="img"></div>
+        <p class="hint" style="margin:10px 0 0">งานที่ถูกค้นเจอบ่อย (นับสะสม)</p>
+        <ul class="list" id="topAlbums"></ul>
+        <div class="row"><button type="button" class="ghost" id="statsReload">โหลดสถิติใหม่</button></div>
+        <div class="msg" id="mStats" role="status"></div>
       </details>
       <button type="button" id="makeQr" style="margin-top:22px">สร้าง QR ของเว็บ</button>
       <div id="qrOut" hidden>
@@ -219,7 +236,7 @@ $('fLogin').onsubmit = e => { e.preventDefault(); openScan(); };
 function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
 async function openScan() {
-  show('vScan'); stopCam(); $('shot').disabled = true; say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
+  show('vScan'); stopCam(); loadInfo(); $('shot').disabled = true; say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
   try { await loadModels(); } catch (e) { return say('mScan', e.message, true); }
   try {
     const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 } } });
@@ -240,8 +257,8 @@ async function search(canvases) {
     }
     if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
     say('mScan', 'กำลังค้นหารูปของคุณ');
-    const { results } = await api('search', { descriptors });
-    if (!$('vScan').hidden) render(results);
+    const out = await api('search', { descriptors });
+    if (!$('vScan').hidden) { watermark = !!out.watermark; render(out.results); }
   } catch (e) { say('mScan', e.message, true); }
   $('pick').disabled = false; $('shot').disabled = !stream;
 }
@@ -264,6 +281,52 @@ $('file').onchange = async e => {
 function when(t) {
   return t ? new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 }
+/* งาน (โฟลเดอร์ย่อย) */
+let album = '', watermark = false;
+const inAlbum = r => !album || r.album === album;
+function fillAlbums(select, names, value) {
+  select.textContent = '';
+  [['', 'ทุกงาน'], ...names.map(n => [n, n])].forEach(([v, text]) => select.add(new Option(text, v)));
+  select.value = names.includes(value) ? value : '';
+}
+async function loadInfo() {
+  try {
+    const o = await api('info', {});
+    fillAlbums($('album'), o.albums, $('album').value); $('albumBox').hidden = o.albums.length < 2;
+  } catch (e) { $('albumBox').hidden = true; }
+}
+$('albumResult').onchange = () => { album = $('albumResult').value; selected.clear(); opened.clear(); buildKinds(); arrange(); paint(); };
+
+/* ลายน้ำ: วาดลงบนไฟล์ที่จะบันทึก */
+let stampGate = Promise.resolve();
+function stamp(file) {
+  const job = stampGate.then(async () => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      const k = Math.min(1, Math.sqrt(16000000 / (img.naturalWidth * img.naturalHeight)));
+      const c = document.createElement('canvas'); c.width = Math.floor(img.naturalWidth * k); c.height = Math.floor(img.naturalHeight * k);
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+      const u = Math.max(12, Math.min(c.width, c.height) * .035), pad = u * .8;
+      x.font = '600 ' + u + 'px "Playfair Display", serif'; x.textBaseline = 'middle';
+      const logo = document.querySelector('.brand img'), d = u * 2, w = d + u * .5 + x.measureText('Jeng Photo').width;
+      const left = c.width - w - pad, top = c.height - d - pad;
+      x.globalAlpha = .85; x.shadowColor = '#000c'; x.shadowBlur = u * .4;
+      x.fillStyle = '#fff'; x.fillText('Jeng Photo', left + d + u * .5, top + d / 2);
+      x.save(); x.beginPath(); x.arc(left + d / 2, top + d / 2, d / 2, 0, Math.PI * 2); x.clip(); x.drawImage(logo, left, top, d, d); x.restore();
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .92));
+      c.width = c.height = 0;
+      if (!blob) throw new Error('ใส่ลายน้ำไม่สำเร็จ');
+      return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
+    } catch (e) {
+      throw new Error('ใส่ลายน้ำกับไฟล์นี้ไม่ได้ในเครื่องนี้');
+    } finally { URL.revokeObjectURL(url); }
+  });
+  stampGate = job.catch(() => {});
+  return job;
+}
+const countSaved = n => { api('saved', { count: n }).catch(() => {}); };
+
 /* วิเคราะห์รูปตัวอย่างในเครื่อง: ความคมชัดและลายนิ้วมือภาพ */
 const SHARP_MIN = 60, SIMILAR_BITS = 12, SIMILAR_MS = 3 * 60 * 1000;
 const info = new Map(), opened = new Set();
@@ -298,7 +361,8 @@ function analyse(img) {
 const alike = (a, b) => a.hash && b.hash && Math.abs(a.ratio - b.ratio) < .05 &&
   (!a.r.time || !b.r.time || Math.abs(a.r.time - b.r.time) <= SIMILAR_MS) &&
   a.hash.reduce((n, bit, i) => n + (bit !== b.hash[i]), 0) <= SIMILAR_BITS;
-const matches = r => kind === 'all' || (kind === 'one' ? r.faces === 1 : kind === 'two' ? r.faces === 2 : r.faces >= 3);
+const matches = r => inAlbum(r) && matchesKind(r);
+const matchesKind = r => kind === 'all' || (kind === 'one' ? r.faces === 1 : kind === 'two' ? r.faces === 2 : r.faces >= 3);
 const inView = () => found.filter(matches);
 const isBlur = x => x.sharp !== undefined && x.sharp < SHARP_MIN;
 
@@ -342,7 +406,11 @@ function render(results) {
   const mine = ++session; show('vResult');
   $('rTitle').textContent = results.length ? 'พบรูปของคุณ ' + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
   $('grid').textContent = '';
-  found = results; selected.clear(); originals.clear(); cached = 0; info.clear(); opened.clear(); kind = 'all'; analysed = false; $('toolbar').hidden = $('tools').hidden = !results.length;
+  found = results; selected.clear(); originals.clear(); cached = 0; info.clear(); opened.clear(); kind = 'all'; analysed = false;
+  const names = [...new Set(results.map(r => r.album).filter(Boolean))].sort(), wanted = $('album').value;
+  album = names.includes(wanted) ? wanted : '';
+  fillAlbums($('albumResult'), names, album); $('albumResult').hidden = names.length < 2;
+  if (wanted && !album && results.length) $('rTitle').textContent += ' (ไม่พบในงานที่เลือก จึงแสดงทุกงาน)'; $('toolbar').hidden = $('tools').hidden = !results.length;
   const queue = results.map(r => {
     const t = document.createElement('button'), img = new Image(), tag = document.createElement('b');
     t.className = 'tile'; img.alt = r.name; tag.textContent = 'กำลังโหลด';
@@ -360,7 +428,7 @@ function render(results) {
       try {
         const o = await api('image', { id: r.id, exp: r.exp, token: r.token });
         img.src = 'data:' + o.mime + ';base64,' + o.data;
-        tag.textContent = (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') + (r.time ? '\n' + when(r.time) : '');
+        tag.textContent = (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') + (r.time ? '\n' + when(r.time) : '') + (r.album ? '\n' + r.album : '');
         preview = img.src;
         try { await img.decode(); Object.assign(item, analyse(img)); } catch (e) {}
         if (analysed && mine === session) arrange();
@@ -401,7 +469,8 @@ function getOriginal(r) {
         if (x !== hit && x.size) { originals.delete(id); cached -= x.size; }
       }
     }
-    return new File([blob], r.name, { type: o.mime });
+    const file = new File([blob], r.name, { type: o.mime });
+    return watermark ? stamp(file) : file;
   })();
   hit.job.catch(() => { if (originals.get(r.id) === hit) originals.delete(r.id); });
   return hit.job;
@@ -424,9 +493,9 @@ async function openPhoto(r, preview) {
   } catch (e) { if ($('view').dataset.id === r.id) say('mView', e.message, true); }
 }
 $('save').onclick = async () => {
-  if (!canShare([current])) return download(current, current.name);
-  try { await navigator.share({ files: [current] }); }
-  catch (e) { if (e.name !== 'AbortError') download(current, current.name); }
+  if (!canShare([current])) { download(current, current.name); return countSaved(1); }
+  try { await navigator.share({ files: [current] }); countSaved(1); }
+  catch (e) { if (e.name !== 'AbortError') { download(current, current.name); countSaved(1); } }
 };
 
 /* เลือกและบันทึกหลายรูป */
@@ -503,6 +572,7 @@ async function saveMany(list) {
           if (!alive()) return;
           download(blob, 'JengPhoto ' + (part + 1) + '.zip');
         }
+        countSaved(ready.length);
         if (alive()) advance();
       } catch (e) {
         if (!alive()) return;
@@ -622,8 +692,37 @@ $('fAdmin').onsubmit = async e => {
   try { await refresh(); } catch (err) { return say('mAdmin', err.message, true); }
   store.set($('remember').checked ? password : '');
   loadSettings();
+  loadStats();
   startAuto();
 };
+
+/* สถิติการใช้งาน */
+let stats = null;
+function drawStats() {
+  if (!stats) return;
+  const dayKey = back => new Date(Date.parse(stats.today + 'T00:00:00Z') - back * 86400000).toISOString().slice(0, 10);
+  const sum = { s: 0, f: 0, d: 0 };
+  for (let i = 0; i < Number($('range').value); i++) { const x = stats.days[dayKey(i)]; if (x) { sum.s += x.s; sum.f += x.f; sum.d += x.d; } }
+  $('nSearch').textContent = sum.s; $('nFound').textContent = sum.f; $('nSaved').textContent = sum.d;
+  const series = Array.from({ length: 14 }, (_, i) => { const k = dayKey(13 - i); return [k, (stats.days[k] || {}).s || 0]; });
+  const top = Math.max(1, ...series.map(x => x[1]));
+  $('bars').textContent = ''; $('bars').setAttribute('aria-label', series.map(x => x[0] + ' ' + x[1] + ' ครั้ง').join(', '));
+  series.forEach(([k, n]) => { const i = document.createElement('i'); i.style.height = (n / top * 100) + '%'; i.title = k + ' : ' + n + ' ครั้ง'; $('bars').append(i); });
+  const list = Object.entries(stats.albums).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  $('topAlbums').textContent = '';
+  (list.length ? list : [['ยังไม่มีข้อมูล', '']]).forEach(([name, n]) => {
+    const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
+    a.textContent = name; b.textContent = n === '' ? '' : n + ' ครั้ง'; li.append(a, b); $('topAlbums').append(li);
+  });
+}
+async function loadStats() {
+  say('mStats', 'กำลังโหลด');
+  try { stats = await api('adminStats', { password }); drawStats(); say('mStats', ''); }
+  catch (e) { say('mStats', e.message.includes('คำสั่งไม่ถูกต้อง') ? 'ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน' : e.message, true); }
+}
+$('range').onchange = drawStats;
+$('statsReload').onclick = loadStats;
+$('statsBox').ontoggle = () => { if ($('statsBox').open) loadStats(); };
 
 /* ตั้งค่าระบบหลังบ้าน */
 const showThr = () => $('cThrVal').textContent = Number($('cThr').value).toFixed(2);
@@ -633,7 +732,7 @@ async function loadSettings() {
   try {
     const o = await api('adminGet', { password });
     if (!o.folders) throw new Error('ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน');
-    $('cOpen').checked = o.open; $('cFolder').value = o.folders.map(f => f.id).join('\n');
+    $('cOpen').checked = o.open; $('cMark').checked = !!o.watermark; $('cFolder').value = o.folders.map(f => f.id).join('\n');
     $('cFolderName').textContent = 'ใช้งานอยู่ ' + o.folders.length + ' โฟลเดอร์\n' + o.folders.map((f, i) => (i + 1) + '. ' + f.name).join('\n');
     $('cFolderName').dataset.ids = o.folders.map(f => f.id).join(',');
     $('cThr').value = o.threshold; showThr(); $('cMax').value = o.maxResults;
@@ -651,7 +750,7 @@ $('fSet').onsubmit = async e => {
   if (gone.length && !confirm('มีโฟลเดอร์ถูกเอาออก ' + gone.length + ' รายการ รูปในโฟลเดอร์นั้นจะค้นไม่เจออีก ต้องการทำต่อหรือไม่')) return;
   $('cSave').disabled = true; say('mSet', 'กำลังบันทึก');
   try {
-    const o = await api('adminSet', { password, folders, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, newPassword });
+    const o = await api('adminSet', { password, folders, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, watermark: $('cMark').checked, newPassword });
     if (newPassword) {
       password = newPassword; $('pass').value = newPassword; $('cPass').value = $('cPass2').value = '';
       if ($('remember').checked) store.set(newPassword);
