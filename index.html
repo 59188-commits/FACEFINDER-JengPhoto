@@ -55,6 +55,12 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 .picking .tile.sel::after{background:var(--gold);box-shadow:inset 0 0 0 4px #111}
 .toolbar{position:sticky;bottom:0;z-index:2;background:var(--bg);border-top:1px solid var(--line);padding:2px 0 calc(12px + env(safe-area-inset-bottom));margin-top:16px}
 .toolbar .row button{padding-left:8px;padding-right:8px}
+.chips{display:flex;gap:8px;overflow-x:auto;margin-top:14px;padding:2px}
+.chips button{width:auto;flex:none;padding:7px 14px;font-size:14px}
+.chips button[aria-pressed=false]{background:transparent;color:var(--text);border-color:var(--line)}
+.tile .more,.tile .soft{position:absolute;left:8px;top:8px;font-size:12px;background:#000c;padding:2px 9px;border-radius:6px;color:var(--text)}
+.tile .more{background:var(--gold);color:#17130a;font-weight:500;padding:5px 11px}
+.tile .soft{top:auto;bottom:56px;color:#ffc9a8}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -80,7 +86,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
     <div class="msg" id="mScan" role="status"></div>
     <div class="row"><button id="shot" disabled>สแกนใบหน้า</button></div>
     <div class="row"><button class="ghost" id="pick">เลือกรูปเซลฟี่จากเครื่อง</button></div>
-    <input type="file" id="file" accept="image/*" capture="user" hidden>
+    <input type="file" id="file" accept="image/*" hidden>
   </div>
 </section>
 
@@ -88,6 +94,11 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
   <h1 id="rTitle"></h1>
   <p class="sub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
   <div class="row" style="max-width:480px"><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
+  <div id="tools">
+    <div class="chips" id="kinds" role="group" aria-label="กรองตามจำนวนคน"></div>
+    <div class="chips"><button id="tSimilar" aria-pressed="true">รวมรูปคล้ายกัน</button><button id="tBlur" aria-pressed="true">ย้ายรูปเบลอไปท้าย</button></div>
+    <p class="hint" id="shown" style="margin:8px 0 0"></p>
+  </div>
   <div class="grid" id="grid"></div>
   <div class="toolbar" id="toolbar">
     <div class="row"><button class="ghost" id="pickMode">เลือกรูป</button><button id="saveAll">บันทึกทั้งหมด</button></div>
@@ -252,16 +263,92 @@ $('file').onchange = async e => {
 function when(t) {
   return t ? new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 }
+/* วิเคราะห์รูปตัวอย่างในเครื่อง: ความคมชัดและลายนิ้วมือภาพ */
+const SHARP_MIN = 60, SIMILAR_BITS = 12, SIMILAR_MS = 3 * 60 * 1000;
+const info = new Map(), opened = new Set();
+let kind = 'all', groupSimilar = true, blurLast = true, analysed = false;
+function analyse(img) {
+  const w = 320, h = Math.max(8, Math.round(w * img.naturalHeight / img.naturalWidth));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, w, h);
+  const p = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = .299 * p[i * 4] + .587 * p[i * 4 + 1] + .114 * p[i * 4 + 2];
+  // ดูความคมเป็นช่อง ๆ แล้วใช้ช่องที่คมกลุ่มบน รูปหน้าชัดหลังละลายจะได้ไม่ถูกนับว่าเบลอ
+  const blocks = [];
+  for (let by = 0; by < 8; by++) for (let bx = 0; bx < 8; bx++) {
+    let n = 0, sum = 0, sq = 0;
+    for (let y = Math.max(1, by * h >> 3); y < Math.min(h - 1, (by + 1) * h >> 3); y++)
+      for (let i = Math.max(1, bx * w >> 3); i < Math.min(w - 1, (bx + 1) * w >> 3); i++) {
+        const k = y * w + i, v = 4 * g[k] - g[k - 1] - g[k + 1] - g[k - w] - g[k + w];
+        n++; sum += v; sq += v * v;
+      }
+    if (n) blocks.push(sq / n - (sum / n) ** 2);
+  }
+  blocks.sort((a, b) => b - a);
+  const s = document.createElement('canvas'); s.width = 9; s.height = 8;
+  const sx = s.getContext('2d', { willReadFrequently: true }); sx.imageSmoothingQuality = 'high'; sx.drawImage(c, 0, 0, 9, 8);
+  const q = sx.getImageData(0, 0, 9, 8).data, hash = [];
+  for (let y = 0; y < 8; y++) for (let i = 0; i < 8; i++) {
+    const a = (y * 9 + i) * 4;
+    hash.push(q[a] * 3 + q[a + 1] * 6 + q[a + 2] > q[a + 4] * 3 + q[a + 5] * 6 + q[a + 6]);
+  }
+  return { sharp: blocks[Math.floor(blocks.length * .1)] || 0, hash, ratio: w / h };
+}
+const alike = (a, b) => a.hash && b.hash && Math.abs(a.ratio - b.ratio) < .05 &&
+  (!a.r.time || !b.r.time || Math.abs(a.r.time - b.r.time) <= SIMILAR_MS) &&
+  a.hash.reduce((n, bit, i) => n + (bit !== b.hash[i]), 0) <= SIMILAR_BITS;
+const matches = r => kind === 'all' || (kind === 'one' ? r.faces === 1 : kind === 'two' ? r.faces === 2 : r.faces >= 3);
+const inView = () => found.filter(matches);
+const isBlur = x => x.sharp !== undefined && x.sharp < SHARP_MIN;
+
+function arrange() {
+  const list = inView().map(r => info.get(r.id));
+  const groups = [];
+  list.forEach(x => {
+    const g = analysed && groupSimilar && groups.find(g => alike(g[0], x));
+    g ? g.push(x) : groups.push([x]);
+  });
+  groups.forEach(g => g.sort((a, b) => (b.sharp || 0) - (a.sharp || 0))); // รูปคมสุดเป็นตัวแทนกลุ่ม
+  const newest = g => Math.max(...g.map(x => x.r.time || 0));
+  groups.sort((a, b) => (analysed && blurLast ? isBlur(a[0]) - isBlur(b[0]) : 0) || newest(b) - newest(a));
+  info.forEach(x => { x.tile.hidden = true; x.more.hidden = true; });
+  groups.forEach(g => {
+    const lead = g[0], open = opened.has(lead.r.id);
+    g.forEach((x, i) => { x.tile.hidden = i > 0 && !open; x.soft.hidden = !(analysed && isBlur(x)); $('grid').append(x.tile); });
+    if (g.length > 1) {
+      lead.more.hidden = false; lead.more.textContent = open ? 'ย่อ' : 'คล้ายกัน +' + (g.length - 1);
+      lead.more.onclick = e => { e.stopPropagation(); open ? opened.delete(lead.r.id) : opened.add(lead.r.id); arrange(); };
+    }
+  });
+  $('shown').textContent = 'แสดง ' + groups.length + (groups.length < list.length ? ' กลุ่ม จาก ' : ' จาก ') + list.length + ' รูป' + (analysed ? '' : ' กำลังวิเคราะห์รูป');
+  $('saveAll').textContent = 'บันทึกทั้งหมด (' + list.length + ')'; $('saveAll').disabled = !list.length;
+}
+function buildKinds() {
+  $('kinds').textContent = '';
+  $('kinds').hidden = !found.some(r => r.faces);
+  [['all', 'ทั้งหมด'], ['one', 'รูปเดี่ยว'], ['two', 'รูปคู่'], ['many', 'รูปหมู่']].forEach(([id, text]) => {
+    const was = kind; kind = id; const n = inView().length; kind = was;
+    const b = document.createElement('button'); b.textContent = text + ' ' + n; b.setAttribute('aria-pressed', kind === id);
+    b.onclick = () => { kind = id; selected.clear(); buildKinds(); arrange(); paint(); };
+    $('kinds').append(b);
+  });
+}
+$('tSimilar').onclick = () => { groupSimilar = !groupSimilar; $('tSimilar').setAttribute('aria-pressed', groupSimilar); opened.clear(); arrange(); };
+$('tBlur').onclick = () => { blurLast = !blurLast; $('tBlur').setAttribute('aria-pressed', blurLast); arrange(); };
+
 function render(results) {
   results = results.slice().sort((a, b) => (b.time || 0) - (a.time || 0)); // ใหม่อยู่บน เก่าอยู่ล่าง
   const mine = ++session; show('vResult');
   $('rTitle').textContent = results.length ? 'พบรูปของคุณ ' + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
   $('grid').textContent = '';
-  found = results; selected.clear(); originals.clear(); cached = 0; setPicking(false); $('toolbar').hidden = !results.length;
+  found = results; selected.clear(); originals.clear(); cached = 0; info.clear(); opened.clear(); kind = 'all'; analysed = false; $('toolbar').hidden = $('tools').hidden = !results.length;
   const queue = results.map(r => {
     const t = document.createElement('button'), img = new Image(), tag = document.createElement('b');
     t.className = 'tile'; img.alt = r.name; tag.textContent = 'กำลังโหลด';
-    t.append(img, tag); $('grid').append(t); t.dataset.id = r.id;
+    const more = document.createElement('span'), soft = document.createElement('span');
+    more.className = 'more'; more.setAttribute('role', 'button'); soft.className = 'soft'; soft.textContent = 'อาจเบลอ'; more.hidden = soft.hidden = true;
+    t.append(img, tag, more, soft); $('grid').append(t); t.dataset.id = r.id;
+    const item = { r, tile: t, more, soft }; info.set(r.id, item);
     let retry = null, preview = '';
     t.onclick = () => {
       if (picking) { selected.has(r.id) ? selected.delete(r.id) : selected.add(r.id); paint(); }
@@ -274,6 +361,8 @@ function render(results) {
         img.src = 'data:' + o.mime + ';base64,' + o.data;
         tag.textContent = (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') + (r.time ? '\n' + when(r.time) : '');
         preview = img.src;
+        try { await img.decode(); Object.assign(item, analyse(img)); } catch (e) {}
+        if (analysed && mine === session) arrange();
       } catch (e) { tag.textContent = 'แตะเพื่อลองใหม่'; retry = load; }
     };
     return load;
@@ -281,7 +370,10 @@ function render(results) {
   // โหลดทีละ 4 รูป เพื่อไม่ให้เซิร์ฟเวอร์แน่นเมื่อใช้พร้อมกันหลายคน
   const thumbs = Array.from({ length: 4 }, async () => { while (queue.length && mine === session) await queue.shift()(); });
   // โหลดไฟล์ต้นฉบับของรูปแรกๆ รอไว้ล่วงหน้า ตอนกดบันทึกจะได้ไม่ต้องรอนาน
+  buildKinds(); setPicking(false); arrange();
   Promise.all(thumbs).then(async () => {
+    if (mine !== session) return;
+    analysed = true; arrange();
     if (navigator.connection && navigator.connection.saveData) return;
     const early = results.slice(0, 6);
     await Promise.all(Array.from({ length: 2 }, async () => { while (early.length && mine === session) await getOriginal(early.shift()).catch(() => {}); }));
@@ -341,7 +433,7 @@ function paint() {
   document.querySelectorAll('.tile').forEach(t => { const on = selected.has(t.dataset.id); t.classList.toggle('sel', on); t.setAttribute('aria-pressed', on); });
   $('saveSel').disabled = !selected.size;
   $('saveSel').textContent = 'บันทึกที่เลือก' + (selected.size ? ' (' + selected.size + ')' : '');
-  $('selAll').textContent = selected.size === found.length ? 'ไม่เลือกเลย' : 'เลือกทั้งหมด';
+  $('selAll').textContent = selected.size && selected.size === inView().length ? 'ไม่เลือกเลย' : 'เลือกทั้งหมด';
 }
 function setPicking(on) {
   picking = on; if (!on) selected.clear();
@@ -349,8 +441,8 @@ function setPicking(on) {
   $('pickMode').textContent = on ? 'ยกเลิกการเลือก' : 'เลือกรูป'; paint();
 }
 $('pickMode').onclick = () => setPicking(!picking);
-$('selAll').onclick = () => { if (selected.size === found.length) selected.clear(); else found.forEach(r => selected.add(r.id)); paint(); };
-$('saveAll').onclick = () => saveMany(found);
+$('selAll').onclick = () => { const list = inView(); if (selected.size === list.length) selected.clear(); else list.forEach(r => selected.add(r.id)); paint(); };
+$('saveAll').onclick = () => saveMany(inView());
 $('saveSel').onclick = () => saveMany(found.filter(r => selected.has(r.id)));
 
 let batchRun = 0;
