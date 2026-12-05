@@ -21,7 +21,10 @@ h1{font-weight:600;font-size:clamp(26px,7vw,40px);line-height:1.25;margin-bottom
 p.sub{color:var(--muted);margin-bottom:20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;max-width:480px;margin:0 auto 16px}
 label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}
-input[type=text],input[type=password]{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;margin-bottom:14px}
+input[type=range]{width:100%;accent-color:var(--gold)}
+.hint{font-size:13px;color:var(--muted);margin:-4px 0 14px;overflow-wrap:anywhere}
+details{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-weight:500;color:var(--gold);padding:4px 0}details form{margin-top:14px}
+input[type=text],input[type=password],input[type=number]{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;margin-bottom:14px}
 .check{display:flex;gap:10px;align-items:flex-start;color:var(--text);margin-bottom:16px}
 .check input{margin-top:5px;accent-color:var(--gold);width:18px;height:18px;flex:none}
 button{font:500 16px Kanit,sans-serif;transition:filter .2s;border-radius:12px;padding:13px 18px;border:1px solid var(--gold);background:var(--gold);color:#17130a;cursor:pointer;width:100%}
@@ -40,13 +43,18 @@ video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:16px}
 .tile{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--card);border:1px solid var(--line);padding:0}
 .tile img{width:100%;height:100%;object-fit:cover}
-.tile b{position:absolute;left:8px;bottom:8px;font-size:12px;font-weight:400;background:#000b;color:var(--text);padding:2px 8px;border-radius:6px}
+.tile b{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);white-space:pre-wrap;line-height:1.4;text-align:left;font-size:12px;font-weight:400;background:#000b;color:var(--text);padding:2px 8px;border-radius:6px}
 dialog{margin:auto;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:12px;width:min(94vw,760px)}
 dialog::backdrop{background:#000d}
 dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0;text-align:center}
 .stats div{border:1px solid var(--line);border-radius:12px;padding:10px 4px;font-size:13px;color:var(--muted)}
 .stats strong{display:block;font-size:24px;color:var(--gold);font-weight:600}
+.tile.sel{outline:3px solid var(--gold);outline-offset:-3px}
+.picking .tile::after{content:"";position:absolute;right:8px;top:8px;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:#0008}
+.picking .tile.sel::after{background:var(--gold);box-shadow:inset 0 0 0 4px #111}
+.toolbar{position:sticky;bottom:0;z-index:2;background:var(--bg);border-top:1px solid var(--line);padding:2px 0 calc(12px + env(safe-area-inset-bottom));margin-top:16px}
+.toolbar .row button{padding-left:8px;padding-right:8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -81,6 +89,10 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
   <p class="sub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
   <div class="row" style="max-width:480px"><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
   <div class="grid" id="grid"></div>
+  <div class="toolbar" id="toolbar">
+    <div class="row"><button class="ghost" id="pickMode">เลือกรูป</button><button id="saveAll">บันทึกทั้งหมด</button></div>
+    <div class="row" id="pickRow" hidden><button class="ghost" id="selAll">เลือกทั้งหมด</button><button id="saveSel" disabled>บันทึกที่เลือก</button></div>
+  </div>
 </section>
 
 <section id="vAdmin" hidden>
@@ -93,6 +105,23 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
       <button id="run">ตรวจรูปใหม่ตอนนี้</button>
       <div class="row"><button class="ghost" id="stop">หยุดอัตโนมัติ</button><button class="ghost" id="prune">ลบดัชนีรูปที่ถูกลบ</button></div>
       <div class="bar"><i id="prog"></i></div>
+      <details id="settings">
+        <summary>ตั้งค่าระบบ</summary>
+        <form id="fSet">
+          <label class="check"><input type="checkbox" id="cOpen"><span>เปิดให้ผู้ใช้ค้นหารูป</span></label>
+          <label for="cFolder">ลิงก์หรือไอดีโฟลเดอร์รูป</label><input type="text" id="cFolder" required autocomplete="off">
+          <p class="hint" id="cFolderName"></p>
+          <label for="cThr">ความเข้มงวดในการจับคู่ใบหน้า <b id="cThrVal"></b></label>
+          <input type="range" id="cThr" min="0.35" max="0.65" step="0.01">
+          <p class="hint">ค่าน้อย: รูปคนอื่นปนน้อยลง ค่ามาก: เจอรูปตัวเองมากขึ้น</p>
+          <label for="cMax">จำนวนรูปสูงสุดต่อการค้นหา</label><input type="number" id="cMax" min="1" max="1000" required>
+          <label for="cPass">รหัสผู้ดูแลใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input type="password" id="cPass" minlength="10" autocomplete="new-password">
+          <label for="cPass2">พิมพ์รหัสใหม่อีกครั้ง</label><input type="password" id="cPass2" autocomplete="new-password">
+          <button id="cSave" disabled>บันทึกการตั้งค่า</button>
+          <div class="row"><button type="button" class="ghost" id="cClear">ล้างดัชนีและประมวลผลใหม่ทั้งหมด</button></div>
+          <div class="msg" id="mSet" role="status"></div>
+        </form>
+      </details>
       <button type="button" id="makeQr" style="margin-top:22px">สร้าง QR ของเว็บ</button>
       <div id="qrOut" hidden>
         <img id="qrImg" alt="QR เข้างาน" style="display:block;width:100%;max-width:320px;margin:16px auto 0;border-radius:12px">
@@ -105,8 +134,15 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 </main>
 <footer style="text-align:center;padding:0 16px 28px;font-size:14px"><a href="https://lin.ee/SbZVoim" target="_blank" rel="noopener" style="color:var(--gold)">LINE OA</a> &nbsp; <a href="https://instagram.com/jengpho_to" target="_blank" rel="noopener" style="color:var(--gold)">Instagram</a> &nbsp; <a href="https://www.tiktok.com/@jeng.photo" target="_blank" rel="noopener" style="color:var(--gold)">TikTok</a></footer>
 
+<dialog id="batch">
+  <h2 style="font-weight:500;font-size:20px">บันทึกรูป</h2>
+  <div class="msg" id="mBatch" role="status"></div><div class="bar"><i id="bProg"></i></div>
+  <div class="row"><button id="bGo" hidden></button><button class="ghost" id="bClose">ปิด</button></div>
+</dialog>
+
 <dialog id="view"><img id="big" alt="รูปที่เลือก"><div class="row"><button id="save" disabled>บันทึกรูปต้นฉบับ</button><button class="ghost" id="close">ปิด</button></div><div class="msg" id="mView"></div></dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
 <script>
@@ -213,43 +249,181 @@ $('file').onchange = async e => {
   URL.revokeObjectURL(url);
 };
 
+function when(t) {
+  return t ? new Date(t).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+}
 function render(results) {
+  results = results.slice().sort((a, b) => (b.time || 0) - (a.time || 0)); // ใหม่อยู่บน เก่าอยู่ล่าง
   const mine = ++session; show('vResult');
   $('rTitle').textContent = results.length ? 'พบรูปของคุณ ' + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
   $('grid').textContent = '';
+  found = results; selected.clear(); originals.clear(); cached = 0; setPicking(false); $('toolbar').hidden = !results.length;
   const queue = results.map(r => {
     const t = document.createElement('button'), img = new Image(), tag = document.createElement('b');
     t.className = 'tile'; img.alt = r.name; tag.textContent = 'กำลังโหลด';
-    t.append(img, tag); $('grid').append(t);
+    t.append(img, tag); $('grid').append(t); t.dataset.id = r.id;
+    let retry = null, preview = '';
+    t.onclick = () => {
+      if (picking) { selected.has(r.id) ? selected.delete(r.id) : selected.add(r.id); paint(); }
+      else if (retry) { const again = retry; retry = null; tag.textContent = 'กำลังโหลด'; again(); }
+      else if (preview) openPhoto(r, preview);
+    };
     const load = async () => {
       try {
         const o = await api('image', { id: r.id, exp: r.exp, token: r.token });
         img.src = 'data:' + o.mime + ';base64,' + o.data;
-        tag.textContent = r.score === 'high' ? 'ตรงมาก' : 'อาจใช่';
-        t.onclick = () => openPhoto(r, img.src);
-      } catch (e) { tag.textContent = 'แตะเพื่อลองใหม่'; t.onclick = load; }
+        tag.textContent = (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') + (r.time ? '\n' + when(r.time) : '');
+        preview = img.src;
+      } catch (e) { tag.textContent = 'แตะเพื่อลองใหม่'; retry = load; }
     };
     return load;
   });
   // โหลดทีละ 4 รูป เพื่อไม่ให้เซิร์ฟเวอร์แน่นเมื่อใช้พร้อมกันหลายคน
-  for (let n = 0; n < 4; n++) (async () => { while (queue.length && mine === session) await queue.shift()(); })();
+  const thumbs = Array.from({ length: 4 }, async () => { while (queue.length && mine === session) await queue.shift()(); });
+  // โหลดไฟล์ต้นฉบับของรูปแรกๆ รอไว้ล่วงหน้า ตอนกดบันทึกจะได้ไม่ต้องรอนาน
+  Promise.all(thumbs).then(async () => {
+    if (navigator.connection && navigator.connection.saveData) return;
+    const early = results.slice(0, 6);
+    await Promise.all(Array.from({ length: 2 }, async () => { while (early.length && mine === session) await getOriginal(early.shift()).catch(() => {}); }));
+  });
+}
+
+/* ไฟล์ต้นฉบับ: เก็บไว้ในหน่วยความจำ ไม่โหลดซ้ำ */
+const originals = new Map(), CACHE_LIMIT = 150 * 1024 * 1024, ORIGINAL_PARALLEL = 4;
+let cached = 0, found = [], picking = false;
+const selected = new Set();
+
+function getOriginal(r) {
+  let hit = originals.get(r.id);
+  if (hit) return hit.job;
+  hit = { size: 0 };
+  originals.set(r.id, hit);
+  hit.job = (async () => {
+    const o = await api('image', { id: r.id, exp: r.exp, token: r.token, full: true });
+    const blob = await (await fetch('data:' + o.mime + ';base64,' + o.data)).blob();
+    if (originals.get(r.id) === hit) {
+      hit.size = blob.size; cached += blob.size;
+      for (const [id, x] of originals) {
+        if (cached <= CACHE_LIMIT) break;
+        if (x !== hit && x.size) { originals.delete(id); cached -= x.size; }
+      }
+    }
+    return new File([blob], r.name, { type: o.mime });
+  })();
+  hit.job.catch(() => { if (originals.get(r.id) === hit) originals.delete(r.id); });
+  return hit.job;
+}
+
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canShare = files => isIOS && !!navigator.canShare && navigator.canShare({ files });
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 async function openPhoto(r, preview) {
   current = null; $('big').src = preview; $('save').disabled = true; say('mView', 'กำลังโหลดไฟล์ต้นฉบับ'); $('view').showModal();
-  const key = r.id; $('view').dataset.id = key;
+  $('view').dataset.id = r.id;
   try {
-    const o = await api('image', { id: r.id, exp: r.exp, token: r.token, full: true });
-    if ($('view').dataset.id !== key) return;
-    const bytes = Uint8Array.from(atob(o.data), c => c.charCodeAt(0));
-    current = { blob: new Blob([bytes], { type: o.mime }), name: r.name };
-    $('save').disabled = false; say('mView', r.name);
-  } catch (e) { say('mView', e.message, true); }
+    const file = await getOriginal(r);
+    if ($('view').dataset.id !== r.id) return;
+    current = file; $('save').disabled = false; say('mView', r.name);
+  } catch (e) { if ($('view').dataset.id === r.id) say('mView', e.message, true); }
 }
-$('save').onclick = () => {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(current.blob); a.download = current.name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+$('save').onclick = async () => {
+  if (!canShare([current])) return download(current, current.name);
+  try { await navigator.share({ files: [current] }); }
+  catch (e) { if (e.name !== 'AbortError') download(current, current.name); }
 };
+
+/* เลือกและบันทึกหลายรูป */
+function paint() {
+  document.querySelectorAll('.tile').forEach(t => { const on = selected.has(t.dataset.id); t.classList.toggle('sel', on); t.setAttribute('aria-pressed', on); });
+  $('saveSel').disabled = !selected.size;
+  $('saveSel').textContent = 'บันทึกที่เลือก' + (selected.size ? ' (' + selected.size + ')' : '');
+  $('selAll').textContent = selected.size === found.length ? 'ไม่เลือกเลย' : 'เลือกทั้งหมด';
+}
+function setPicking(on) {
+  picking = on; if (!on) selected.clear();
+  $('grid').classList.toggle('picking', on); $('pickRow').hidden = !on; $('saveAll').hidden = on;
+  $('pickMode').textContent = on ? 'ยกเลิกการเลือก' : 'เลือกรูป'; paint();
+}
+$('pickMode').onclick = () => setPicking(!picking);
+$('selAll').onclick = () => { if (selected.size === found.length) selected.clear(); else found.forEach(r => selected.add(r.id)); paint(); };
+$('saveAll').onclick = () => saveMany(found);
+$('saveSel').onclick = () => saveMany(found.filter(r => selected.has(r.id)));
+
+let batchRun = 0;
+$('bClose').onclick = () => $('batch').close();
+$('batch').onclose = () => batchRun++;
+
+async function saveMany(list) {
+  const run = ++batchRun, alive = () => run === batchRun;
+  // iPhone บันทึกผ่านเมนูแชร์ชุดละ 10 รูป เครื่องอื่นรวมเป็นไฟล์ ZIP ชุดละ 40 รูป
+  const size = isIOS && navigator.share ? 10 : 40, parts = Math.ceil(list.length / size);
+  let part = 0, saved = 0, missed = [];
+  $('batch').showModal();
+
+  async function prepare() {
+    const group = list.slice(part * size, (part + 1) * size), files = new Array(group.length);
+    let next = 0, done = 0;
+    $('bGo').hidden = true; $('bProg').style.width = '0';
+    const label = () => say('mBatch', (parts > 1 ? 'ชุดที่ ' + (part + 1) + ' จาก ' + parts + ' : ' : '') + 'โหลดต้นฉบับ ' + done + ' จาก ' + group.length);
+    label();
+    await Promise.all(Array.from({ length: ORIGINAL_PARALLEL }, async () => {
+      while (next < group.length && alive()) {
+        const i = next++;
+        for (let t = 0; t < 2 && !files[i] && alive(); t++) files[i] = await getOriginal(group[i]).catch(() => null);
+        if (!alive()) return;
+        $('bProg').style.width = (++done / group.length * 100) + '%'; label();
+      }
+    }));
+    if (!alive()) return;
+    const used = {};
+    const ready = files.map((f, i) => {
+      if (!f) { missed.push(group[i]); return null; }
+      let name = f.name; const n = used[name] = (used[name] || 0) + 1;
+      if (n > 1) name = name.replace(/(\.[^.]*)?$/, ' ' + n + '$1');
+      return new File([f], name, { type: f.type });
+    }).filter(Boolean);
+
+    const advance = () => {
+      saved += ready.length; part++;
+      if (part < parts) return prepare();
+      say('mBatch', 'บันทึกแล้ว ' + saved + ' รูป' + (missed.length ? ' ไม่สำเร็จ ' + missed.length + ' รูป' : ''), missed.length > 0);
+      $('bGo').hidden = !missed.length; $('bGo').disabled = false; $('bGo').textContent = 'ลองรูปที่ไม่สำเร็จอีกครั้ง';
+      $('bGo').onclick = () => saveMany(missed);
+    };
+    if (!ready.length) return advance();
+
+    const share = canShare(ready);
+    const action = async () => {
+      $('bGo').disabled = true;
+      try {
+        if (share) await navigator.share({ files: ready });
+        else if (ready.length === 1) download(ready[0], ready[0].name);
+        else {
+          if (!window.JSZip) throw new Error('โหลดตัวสร้าง ZIP ไม่สำเร็จ');
+          say('mBatch', 'กำลังรวมเป็นไฟล์ ZIP');
+          const zip = new JSZip(); ready.forEach(f => zip.file(f.name, f));
+          const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+          if (!alive()) return;
+          download(blob, 'JengPhoto ' + (part + 1) + '.zip');
+        }
+        if (alive()) advance();
+      } catch (e) {
+        if (!alive()) return;
+        $('bGo').disabled = false;
+        if (e.name !== 'AbortError') say('mBatch', 'บันทึกไม่สำเร็จ กดปุ่มอีกครั้ง', true);
+      }
+    };
+    $('bGo').hidden = false; $('bGo').disabled = false; $('bGo').onclick = action;
+    $('bGo').textContent = share ? 'บันทึก ' + ready.length + ' รูปลงเครื่อง' : 'ดาวน์โหลด ' + ready.length + ' รูป';
+    say('mBatch', share ? 'พร้อมแล้ว กดปุ่ม แล้วเลือกบันทึกรูปภาพในเมนู' : 'พร้อมดาวน์โหลด');
+  }
+  prepare();
+}
+
 $('close').onclick = () => $('view').close();
 $('again').onclick = openScan;
 $('out').onclick = () => location.reload();
@@ -354,7 +528,54 @@ $('fAdmin').onsubmit = async e => {
   say('mAdmin', 'กำลังตรวจสอบรหัส');
   try { await refresh(); } catch (err) { return say('mAdmin', err.message, true); }
   store.set($('remember').checked ? password : '');
+  loadSettings();
   startAuto();
+};
+
+/* ตั้งค่าระบบหลังบ้าน */
+const showThr = () => $('cThrVal').textContent = Number($('cThr').value).toFixed(2);
+$('cThr').oninput = showThr;
+async function loadSettings() {
+  $('cSave').disabled = true; say('mSet', 'กำลังอ่านค่า');
+  try {
+    const o = await api('adminGet', { password });
+    $('cOpen').checked = o.open; $('cFolder').value = o.folderId; $('cFolderName').textContent = 'โฟลเดอร์ปัจจุบัน: ' + o.folderName; $('cFolderName').dataset.id = o.folderId;
+    $('cThr').value = o.threshold; showThr(); $('cMax').value = o.maxResults;
+    $('cSave').disabled = false; say('mSet', '');
+  } catch (e) {
+    say('mSet', e.message.includes('คำสั่งไม่ถูกต้อง') ? 'ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน' : e.message, true);
+  }
+}
+$('fSet').onsubmit = async e => {
+  e.preventDefault();
+  const newPassword = $('cPass').value;
+  if (newPassword !== $('cPass2').value) return say('mSet', 'รหัสใหม่สองช่องไม่ตรงกัน', true);
+  const folder = $('cFolder').value.trim();
+  const current = $('cFolderName').dataset.id;
+  if (current && !folder.includes(current) && !confirm('เปลี่ยนโฟลเดอร์จะล้างดัชนีเดิมและประมวลผลใหม่ ต้องการทำต่อหรือไม่')) return;
+  $('cSave').disabled = true; say('mSet', 'กำลังบันทึก');
+  try {
+    const o = await api('adminSet', { password, folder, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, newPassword });
+    if (newPassword) {
+      password = newPassword; $('pass').value = newPassword; $('cPass').value = $('cPass2').value = '';
+      if ($('remember').checked) store.set(newPassword);
+    }
+    await loadSettings();
+    say('mSet', 'บันทึกแล้ว' + (newPassword ? ' อย่าลืมแก้ secret ใน GitHub ให้ตรงกับรหัสใหม่' : ''));
+    if (o.folderChanged) { Object.keys(failures).forEach(k => delete failures[k]); startAuto(); }
+  } catch (err) { say('mSet', err.message, true); $('cSave').disabled = false; }
+};
+$('cClear').onclick = async () => {
+  if (!confirm('ล้างข้อมูลใบหน้าทั้งหมดแล้วประมวลผลใหม่ ต้องการทำต่อหรือไม่')) return;
+  $('cClear').disabled = true;
+  try {
+    stopAuto();
+    while (running) await new Promise(r => setTimeout(r, 300));
+    await api('adminClear', { password });
+    Object.keys(failures).forEach(k => delete failures[k]);
+    say('mSet', 'ล้างดัชนีแล้ว กำลังประมวลผลใหม่'); startAuto();
+  } catch (e) { say('mSet', e.message, true); }
+  $('cClear').disabled = false;
 };
 $('remember').onchange = () => { if (!$('remember').checked) store.set(''); };
 $('stop').onclick = () => { stopAuto(); say('mAdmin', 'หยุดอัตโนมัติแล้ว'); };
