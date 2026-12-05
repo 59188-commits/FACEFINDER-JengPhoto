@@ -59,7 +59,6 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
     <h1>ถ่ายหน้าตัวเอง แล้วดูรูปของคุณ</h1>
     <p class="sub">ค้นหารูปจากคลังภาพของงานได้ในไม่กี่วินาที</p>
     <form id="fLogin">
-      <div id="codeBox"><label for="code">รหัสเข้างาน</label><input type="password" id="code" required autocomplete="off"></div>
       <label class="check"><input type="checkbox" required><span>ฉันยินยอมให้ใช้ข้อมูลใบหน้าของฉันเพื่อค้นหารูปในครั้งนี้ และจะค้นหาเฉพาะใบหน้าของตัวเอง ภาพเซลฟี่ไม่ถูกบันทึก</span></label>
       <button>เริ่มค้นหา</button>
     </form>
@@ -87,17 +86,14 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 <section id="vAdmin" hidden>
   <div class="card">
     <h1>จัดทำดัชนีรูป</h1>
-    <p class="sub">ทำหลังอัปโหลดรูปเข้าไดร์ฟ ใช้คอมพิวเตอร์และเปิดหน้านี้ค้างไว้</p>
-    <form id="fAdmin"><label for="pass">รหัสผู้ดูแล</label><input type="password" id="pass" required><button>ตรวจสอบรูปในไดร์ฟ</button></form>
+    <p class="sub">ระบบตรวจรูปใหม่และประมวลผลให้เอง ตราบใดที่เปิดหน้านี้ค้างไว้</p>
+    <form id="fAdmin"><label for="pass">รหัสผู้ดูแล</label><input type="password" id="pass" required><label class="check"><input type="checkbox" id="remember"><span>จำรหัสในเครื่องนี้ (เฉพาะเครื่องของผู้ดูแล)</span></label><button>เข้าสู่ระบบและเริ่มอัตโนมัติ</button></form>
     <div id="panel" hidden>
       <div class="stats"><div><strong id="sTotal">0</strong>รูปทั้งหมด</div><div><strong id="sPend">0</strong>รอประมวลผล</div><div><strong id="sFace">0</strong>ใบหน้าในดัชนี</div></div>
-      <button id="run">เริ่มประมวลผล</button>
-      <div class="row"><button class="ghost" id="stop">หยุด</button><button class="ghost" id="prune">ลบดัชนีรูปที่ถูกลบ</button></div>
+      <button id="run">ตรวจรูปใหม่ตอนนี้</button>
+      <div class="row"><button class="ghost" id="stop">หยุดอัตโนมัติ</button><button class="ghost" id="prune">ลบดัชนีรูปที่ถูกลบ</button></div>
       <div class="bar"><i id="prog"></i></div>
-      <form id="fQr" style="margin-top:22px;border-top:1px solid var(--line);padding-top:18px">
-        <label for="qrCode">สร้าง QR เข้างาน (ใส่รหัสเข้างาน)</label><input type="password" id="qrCode" required autocomplete="off">
-        <button>สร้าง QR</button>
-      </form>
+      <button type="button" id="makeQr" style="margin-top:22px">สร้าง QR ของเว็บ</button>
       <div id="qrOut" hidden>
         <img id="qrImg" alt="QR เข้างาน" style="display:block;width:100%;max-width:320px;margin:16px auto 0;border-radius:12px">
         <div class="row"><button type="button" id="qrSave">บันทึกรูป QR</button><button type="button" class="ghost" id="qrCopy">คัดลอกลิงก์</button></div>
@@ -119,7 +115,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbxUyMt-dX0IPD568AuJlGhs
 const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
 
 const $ = id => document.getElementById(id);
-let code = '', password = '', stream = null, models = null, pending = [], stopFlag = false, session = 0, current = null;
+let password = '', stream = null, models = null, pending = [], stopFlag = false, session = 0, current = null;
 
 function say(id, text, err) { $(id).textContent = text; $(id).classList.toggle('err', !!err); }
 function show(v) { ['vLogin','vScan','vResult','vAdmin'].forEach(x => $(x).hidden = x !== v); if (v !== 'vScan') stopCam(); }
@@ -146,7 +142,8 @@ function loadModels() {
     faceapi.nets.ssdMobilenetv1.loadFromUri(MODELS),
     faceapi.nets.faceLandmark68Net.loadFromUri(MODELS),
     faceapi.nets.faceRecognitionNet.loadFromUri(MODELS)
-  ]).catch(e => { models = null; throw new Error('โหลดโมเดลไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต'); }));
+  ]).then(async () => { try { await faceapi.detectAllFaces(Object.assign(document.createElement('canvas'), { width: 320, height: 320 })).withFaceLandmarks().withFaceDescriptors(); } catch (e) {} })
+  .catch(e => { models = null; throw new Error('โหลดโมเดลไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต'); }));
 }
 
 async function detect(source, minConfidence) {
@@ -165,14 +162,11 @@ function toCanvas(src, w, h, max) {
   return c;
 }
 
+/* เตรียมระบบอ่านใบหน้าตั้งแต่เปิดเว็บ จะได้ไม่ต้องรอตอนสแกน */
+window.addEventListener('load', () => loadModels().catch(() => {}));
+
 /* ผู้ใช้ทั่วไป */
-$('fLogin').onsubmit = async e => {
-  e.preventDefault();
-  const b = e.submitter; b.disabled = true; say('mLogin', 'กำลังตรวจสอบรหัส');
-  try { code = $('code').value.trim(); await api('login', { code }); say('mLogin', ''); openScan(); }
-  catch (err) { if (err.message.includes('รหัส')) $('codeBox').hidden = false; say('mLogin', err.message, true); }
-  b.disabled = false;
-};
+$('fLogin').onsubmit = e => { e.preventDefault(); openScan(); };
 
 function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
@@ -198,7 +192,7 @@ async function search(canvases) {
     }
     if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
     say('mScan', 'กำลังค้นหารูปของคุณ');
-    const { results } = await api('search', { code, descriptors });
+    const { results } = await api('search', { descriptors });
     if (!$('vScan').hidden) render(results);
   } catch (e) { say('mScan', e.message, true); }
   $('pick').disabled = false; $('shot').disabled = !stream;
@@ -207,7 +201,7 @@ async function search(canvases) {
 $('shot').onclick = async () => {
   $('shot').disabled = true;
   const v = $('video'), frames = [];
-  for (let i = 0; i < 3; i++) { frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 720)); await new Promise(r => setTimeout(r, 300)); }
+  for (let i = 0; i < 2; i++) { if (i) await new Promise(r => setTimeout(r, 150)); frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 640)); }
   search(frames);
 };
 $('pick').onclick = () => $('file').click();
@@ -229,7 +223,7 @@ function render(results) {
     t.append(img, tag); $('grid').append(t);
     const load = async () => {
       try {
-        const o = await api('image', { code, id: r.id, exp: r.exp, token: r.token });
+        const o = await api('image', { id: r.id, exp: r.exp, token: r.token });
         img.src = 'data:' + o.mime + ';base64,' + o.data;
         tag.textContent = r.score === 'high' ? 'ตรงมาก' : 'อาจใช่';
         t.onclick = () => openPhoto(r, img.src);
@@ -237,15 +231,15 @@ function render(results) {
     };
     return load;
   });
-  // โหลดทีละ 3 รูป เพื่อไม่ให้เซิร์ฟเวอร์แน่นเมื่อใช้พร้อมกันหลายคน
-  for (let n = 0; n < 3; n++) (async () => { while (queue.length && mine === session) await queue.shift()(); })();
+  // โหลดทีละ 4 รูป เพื่อไม่ให้เซิร์ฟเวอร์แน่นเมื่อใช้พร้อมกันหลายคน
+  for (let n = 0; n < 4; n++) (async () => { while (queue.length && mine === session) await queue.shift()(); })();
 }
 
 async function openPhoto(r, preview) {
   current = null; $('big').src = preview; $('save').disabled = true; say('mView', 'กำลังโหลดไฟล์ต้นฉบับ'); $('view').showModal();
   const key = r.id; $('view').dataset.id = key;
   try {
-    const o = await api('image', { code, id: r.id, exp: r.exp, token: r.token, full: true });
+    const o = await api('image', { id: r.id, exp: r.exp, token: r.token, full: true });
     if ($('view').dataset.id !== key) return;
     const bytes = Uint8Array.from(atob(o.data), c => c.charCodeAt(0));
     current = { blob: new Blob([bytes], { type: o.mime }), name: r.name };
@@ -260,31 +254,19 @@ $('close').onclick = () => $('view').close();
 $('again').onclick = openScan;
 $('out').onclick = () => location.reload();
 
-/* รหัสจาก QR อยู่หลังเครื่องหมาย # จึงกรอกให้อัตโนมัติ */
-function readQr() {
-  const c = new URLSearchParams(location.hash.slice(1)).get('code');
-  if (c) { $('code').value = c; $('codeBox').hidden = true; }
-}
-readQr();
-window.addEventListener('hashchange', readQr);
-
 let qrLink = '';
-$('qrCode').oninput = () => $('qrOut').hidden = true;
-$('fQr').onsubmit = async e => {
-  e.preventDefault(); $('qrOut').hidden = true;
+$('makeQr').onclick = () => {
+  $('qrOut').hidden = true;
   try {
     if (location.protocol !== 'https:') throw new Error('ต้องเปิดจากเว็บที่ติดตั้งแล้ว (https) จึงสร้าง QR ได้');
     if (!window.qrcode) throw new Error('โหลดตัวสร้าง QR ไม่สำเร็จ');
-    const value = $('qrCode').value.trim();
-    say('mAdmin', 'กำลังตรวจสอบรหัส');
-    await api('login', { code: value });
-    qrLink = location.origin + location.pathname + '#code=' + encodeURIComponent(value);
+    qrLink = location.origin + location.pathname;
     const q = qrcode(0, 'M'); q.addData(qrLink); q.make();
     const n = q.getModuleCount(), k = 12, c = document.createElement('canvas');
     c.width = c.height = (n + 8) * k;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (q.isDark(r, col)) x.fillRect((col + 4) * k, (r + 4) * k, k, k);
-    $('qrImg').src = c.toDataURL('image/png'); $('qrOut').hidden = false; say('mAdmin', 'สแกน QR นี้เพื่อเข้างาน');
+    $('qrImg').src = c.toDataURL('image/png'); $('qrOut').hidden = false; say('mAdmin', 'สแกน QR นี้เพื่อเปิดเว็บ');
   } catch (err) { say('mAdmin', err.message, true); }
 };
 $('qrSave').onclick = () => { const a = document.createElement('a'); a.href = $('qrImg').src; a.download = 'JengPhoto QR.png'; a.click(); };
@@ -295,7 +277,7 @@ $('qrCopy').onclick = async () => {
 
 /* ผู้ดูแล */
 $('nav').onclick = () => {
-  if (!$('vAdmin').hidden) { stopFlag = true; $('nav').textContent = 'ผู้ดูแล'; show('vLogin'); }
+  if (!$('vAdmin').hidden) { stopAuto(); $('nav').textContent = 'ผู้ดูแล'; show('vLogin'); }
   else { session++; $('nav').textContent = 'กลับ'; show('vAdmin'); }
 };
 async function refresh() {
@@ -304,38 +286,94 @@ async function refresh() {
   pending = o.pending; $('sTotal').textContent = o.total; $('sPend').textContent = pending.length; $('sFace').textContent = o.faces;
   $('panel').hidden = false; say('mAdmin', pending.length ? 'พร้อมประมวลผล' : 'ดัชนีเป็นปัจจุบันแล้ว');
 }
+const PARALLEL = 4, EVERY = 30 * 1000, KEY = 'jp-admin';
+let auto = false, running = false, timer = null, rounds = 0, wake = null;
+const failures = {};
+const store = {
+  get() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } },
+  set(v) { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch (e) {} }
+};
+
+async function keepAwake() {
+  try { if (auto && navigator.wakeLock && !document.hidden) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+function stopAuto() {
+  auto = false; stopFlag = true; clearTimeout(timer);
+  if (wake) wake.release().catch(() => {});
+  wake = null;
+}
+function startAuto() { auto = true; stopFlag = false; rounds = 0; keepAwake(); cycle(); }
+
+async function cycle() {
+  clearTimeout(timer);
+  if (running) return;
+  running = true; stopFlag = false; $('run').disabled = $('prune').disabled = true;
+  try {
+    if (rounds++ % 10 === 0) await api('adminPrune', { password });
+    await refresh();
+    const key = f => f.id + ':' + f.version;
+    const list = pending.filter(f => (failures[key(f)] || 0) < 3);
+    let done = 0, failed = 0;
+    if (list.length) await loadModels();
+    // ดาวน์โหลดและบันทึกพร้อมกันหลายรูป ส่วนการอ่านใบหน้าทำทีละรูปเพื่อไม่ให้เครื่องค้าง
+    const queue = list.slice(), began = Date.now();
+    let gate = Promise.resolve();
+    const oneAtATime = job => { const p = gate.then(job); gate = p.catch(() => {}); return p; };
+    const progress = () => say('mAdmin', 'ประมวลผลแล้ว ' + done + ' จาก ' + list.length +
+      (done ? ' เหลือประมาณ ' + Math.ceil((Date.now() - began) / done * (list.length - done) / 1000) + ' วินาที' : ''));
+    if (list.length) progress();
+    const worker = async () => {
+      while (queue.length && !stopFlag) {
+        const f = queue.shift();
+        try {
+          const o = await api('adminSource', { password, id: f.id });
+          const i = await loadImage('data:' + o.mime + ';base64,' + o.data);
+          const faces = await oneAtATime(() => detect(toCanvas(i, i.naturalWidth, i.naturalHeight, 1600), 0.45));
+          await api('adminSave', { password, id: f.id, name: f.name, version: f.version, descriptors: faces.map(x => x.d) });
+        } catch (e) { failed++; failures[key(f)] = (failures[key(f)] || 0) + 1; console.warn(f.name, e); }
+        $('prog').style.width = (++done / list.length * 100) + '%';
+        progress();
+      }
+    };
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    if (list.length) await refresh();
+    const time = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    say('mAdmin', 'ตรวจล่าสุด ' + time + (list.length ? ' สำเร็จ ' + (done - failed) + ' รูป' : '') +
+      (pending.length ? ' ค้าง ' + pending.length + ' รูป' : ' ดัชนีเป็นปัจจุบัน') +
+      (auto ? ' ตรวจอีกครั้งใน 30 วินาที' : ' หยุดอัตโนมัติแล้ว'), failed > 0);
+  } catch (e) {
+    if (e.message.includes('รหัส')) { stopAuto(); store.set(''); }
+    say('mAdmin', e.message + (auto ? ' จะลองใหม่ใน 30 วินาที' : ''), true);
+  }
+  running = false; $('run').disabled = $('prune').disabled = false;
+  if (auto) timer = setTimeout(cycle, EVERY);
+}
+
 $('fAdmin').onsubmit = async e => {
   e.preventDefault(); password = $('pass').value;
-  try { await refresh(); } catch (err) { say('mAdmin', err.message, true); }
+  say('mAdmin', 'กำลังตรวจสอบรหัส');
+  try { await refresh(); } catch (err) { return say('mAdmin', err.message, true); }
+  store.set($('remember').checked ? password : '');
+  startAuto();
 };
-$('stop').onclick = () => stopFlag = true;
-$('run').onclick = async () => {
-  stopFlag = false; $('run').disabled = $('prune').disabled = true;
-  const list = pending.slice(); let done = 0, failed = 0;
-  try {
-    await loadModels();
-    for (const f of list) {
-      if (stopFlag) break;
-      say('mAdmin', 'กำลังประมวลผล ' + (done + 1) + ' จาก ' + list.length);
-      try {
-        const o = await api('adminSource', { password, id: f.id });
-        const i = await loadImage('data:' + o.mime + ';base64,' + o.data);
-        const faces = await detect(toCanvas(i, i.naturalWidth, i.naturalHeight, 1600), 0.45);
-        await api('adminSave', { password, id: f.id, name: f.name, version: f.version, descriptors: faces.map(x => x.d) });
-      } catch (e) { failed++; console.warn(f.name, e); }
-      $('prog').style.width = (++done / list.length * 100) + '%';
-    }
-    await refresh();
-    say('mAdmin', 'เสร็จ ' + (done - failed) + ' รูป ไม่สำเร็จ ' + failed + ' รูป', failed > 0);
-  } catch (e) { say('mAdmin', e.message, true); }
-  $('run').disabled = $('prune').disabled = false;
-};
+$('remember').onchange = () => { if (!$('remember').checked) store.set(''); };
+$('stop').onclick = () => { stopAuto(); say('mAdmin', 'หยุดอัตโนมัติแล้ว'); };
+$('run').onclick = () => { Object.keys(failures).forEach(k => delete failures[k]); startAuto(); };
 $('prune').onclick = async () => {
-  $('prune').disabled = $('run').disabled = true;
+  if (running) return;
+  running = true; clearTimeout(timer); $('prune').disabled = $('run').disabled = true;
   try { const o = await api('adminPrune', { password }); await refresh(); say('mAdmin', 'ลบออก ' + o.removed + ' รายการ'); }
   catch (e) { say('mAdmin', e.message, true); }
-  $('prune').disabled = $('run').disabled = false;
+  running = false; $('prune').disabled = $('run').disabled = false;
+  if (auto) timer = setTimeout(cycle, EVERY);
 };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && auto) { keepAwake(); cycle(); } });
+
+/* เครื่องที่จำรหัสไว้: เปิดหน้าเว็บแล้วเข้าหน้าผู้ดูแลและเริ่มเอง */
+if (store.get()) {
+  $('pass').value = store.get(); $('remember').checked = true;
+  $('nav').click(); $('fAdmin').requestSubmit();
+}
 </script>
 </body>
 </html>
