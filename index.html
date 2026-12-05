@@ -21,6 +21,7 @@ h1{font-weight:600;font-size:clamp(26px,7vw,40px);line-height:1.25;margin-bottom
 p.sub{color:var(--muted);margin-bottom:20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;max-width:480px;margin:0 auto 16px}
 label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}
+textarea{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:300 14px/1.7 Kanit,sans-serif;margin-bottom:14px;resize:vertical}
 input[type=range]{width:100%;accent-color:var(--gold)}
 .hint{font-size:13px;color:var(--muted);margin:-4px 0 14px;overflow-wrap:anywhere}
 details{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-weight:500;color:var(--gold);padding:4px 0}details form{margin-top:14px}
@@ -120,8 +121,8 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
         <summary>ตั้งค่าระบบ</summary>
         <form id="fSet">
           <label class="check"><input type="checkbox" id="cOpen"><span>เปิดให้ผู้ใช้ค้นหารูป</span></label>
-          <label for="cFolder">ลิงก์หรือไอดีโฟลเดอร์รูป</label><input type="text" id="cFolder" required autocomplete="off">
-          <p class="hint" id="cFolderName"></p>
+          <label for="cFolder">ลิงก์โฟลเดอร์รูป (บรรทัดละหนึ่งโฟลเดอร์)</label><textarea id="cFolder" rows="5" required autocomplete="off" spellcheck="false"></textarea>
+          <p class="hint" id="cFolderName" style="white-space:pre-line"></p>
           <label for="cThr">ความเข้มงวดในการจับคู่ใบหน้า <b id="cThrVal"></b></label>
           <input type="range" id="cThr" min="0.35" max="0.65" step="0.01">
           <p class="hint">ค่าน้อย: รูปคนอื่นปนน้อยลง ค่ามาก: เจอรูปตัวเองมากขึ้น</p>
@@ -631,7 +632,10 @@ async function loadSettings() {
   $('cSave').disabled = true; say('mSet', 'กำลังอ่านค่า');
   try {
     const o = await api('adminGet', { password });
-    $('cOpen').checked = o.open; $('cFolder').value = o.folderId; $('cFolderName').textContent = 'โฟลเดอร์ปัจจุบัน: ' + o.folderName; $('cFolderName').dataset.id = o.folderId;
+    if (!o.folders) throw new Error('ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน');
+    $('cOpen').checked = o.open; $('cFolder').value = o.folders.map(f => f.id).join('\n');
+    $('cFolderName').textContent = 'ใช้งานอยู่ ' + o.folders.length + ' โฟลเดอร์\n' + o.folders.map((f, i) => (i + 1) + '. ' + f.name).join('\n');
+    $('cFolderName').dataset.ids = o.folders.map(f => f.id).join(',');
     $('cThr').value = o.threshold; showThr(); $('cMax').value = o.maxResults;
     $('cSave').disabled = false; say('mSet', '');
   } catch (e) {
@@ -642,12 +646,12 @@ $('fSet').onsubmit = async e => {
   e.preventDefault();
   const newPassword = $('cPass').value;
   if (newPassword !== $('cPass2').value) return say('mSet', 'รหัสใหม่สองช่องไม่ตรงกัน', true);
-  const folder = $('cFolder').value.trim();
-  const current = $('cFolderName').dataset.id;
-  if (current && !folder.includes(current) && !confirm('เปลี่ยนโฟลเดอร์จะล้างดัชนีเดิมและประมวลผลใหม่ ต้องการทำต่อหรือไม่')) return;
+  const folders = $('cFolder').value.trim();
+  const gone = ($('cFolderName').dataset.ids || '').split(',').filter(id => id && !folders.includes(id));
+  if (gone.length && !confirm('มีโฟลเดอร์ถูกเอาออก ' + gone.length + ' รายการ รูปในโฟลเดอร์นั้นจะค้นไม่เจออีก ต้องการทำต่อหรือไม่')) return;
   $('cSave').disabled = true; say('mSet', 'กำลังบันทึก');
   try {
-    const o = await api('adminSet', { password, folder, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, newPassword });
+    const o = await api('adminSet', { password, folders, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, newPassword });
     if (newPassword) {
       password = newPassword; $('pass').value = newPassword; $('cPass').value = $('cPass2').value = '';
       if ($('remember').checked) store.set(newPassword);
