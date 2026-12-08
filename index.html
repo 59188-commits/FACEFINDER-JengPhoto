@@ -121,6 +121,10 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   <div class="card">
     <h1>ถ่ายหน้าตัวเอง แล้วดูรูปของคุณ</h1>
     <p class="sub">ค้นหารูปจากคลังภาพของงานได้ในไม่กี่วินาที</p>
+    <div id="camAsk" hidden>
+      <button type="button" id="camBtn">อนุญาตให้ใช้กล้อง (ทำครั้งเดียว)</button>
+      <p class="hint" id="camHint">เมื่อมีหน้าต่างถามสิทธิ์กล้อง ให้เลือก "อนุญาต" ระบบจะจำไว้ ครั้งต่อไปไม่ต้องถามอีก</p>
+    </div>
     <form id="fLogin">
       <label class="check"><input type="checkbox" required><span>ฉันยินยอมให้ใช้ข้อมูลใบหน้าของฉันเพื่อค้นหารูปในครั้งนี้ และจะค้นหาเฉพาะใบหน้าของตัวเอง ภาพเซลฟี่ไม่ถูกบันทึก</span></label>
       <button>เริ่มค้นหา</button>
@@ -912,6 +916,35 @@ $('qrCopy').onclick = async () => {
 };
 
 /* ผู้ดูแล */
+/* ขอสิทธิ์กล้องครั้งแรกตั้งแต่เปิดแอป จะได้ไม่ต้องถามตอนสแกน */
+(async () => {
+  const FLAG = 'jp-cam';
+  const had = () => { try { return localStorage.getItem(FLAG) === '1'; } catch (e) { return false; } };
+  const mark = () => { try { localStorage.setItem(FLAG, '1'); } catch (e) {} };
+  let state = 'unknown';
+  const denyHelp = isIOS
+    ? 'กล้องถูกปิดอยู่ ไปที่ ตั้งค่า > แอป > Safari > กล้อง แล้วเลือก "อนุญาต" จากนั้นเปิดเว็บใหม่'
+    : 'กล้องถูกปิดอยู่ แตะไอคอนตั้งค่าข้างที่อยู่เว็บ > สิทธิ์ > กล้อง แล้วเลือก "อนุญาต"';
+  function paint() {
+    if (state === 'granted') { $('camAsk').hidden = true; mark(); return; }
+    if (state === 'denied') { $('camAsk').hidden = false; $('camBtn').hidden = true; $('camHint').textContent = denyHelp; return; }
+    $('camBtn').hidden = false; $('camAsk').hidden = state === 'unknown' && had(); // บางเบราว์เซอร์ถามสถานะไม่ได้ ใช้ที่จำไว้
+  }
+  try { const st = await navigator.permissions.query({ name: 'camera' }); state = st.state; st.onchange = () => { state = st.state; paint(); }; } catch (e) {}
+  paint();
+  $('camBtn').onclick = async () => {
+    $('camBtn').disabled = true;
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      st.getTracks().forEach(t => t.stop()); state = 'granted'; paint();
+    } catch (e) {
+      if (e.name === 'NotAllowedError' || e.name === 'SecurityError') { state = 'denied'; paint(); }
+      else $('camHint').textContent = 'เปิดกล้องไม่ได้ ตรวจว่ากล้องไม่ถูกใช้โดยแอปอื่น';
+    }
+    $('camBtn').disabled = false;
+  };
+})();
+
 /* ติดตั้งเป็นแอป (PWA) */
 if ('serviceWorker' in navigator && window.isSecureContext) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 (() => {
