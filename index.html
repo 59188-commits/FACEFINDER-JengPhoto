@@ -85,7 +85,13 @@ button{touch-action:manipulation}
 .mic svg{width:22px;height:22px}
 .paneHead{display:flex;align-items:center;gap:12px;margin:18px 0 14px}.paneHead h2{font-weight:500;font-size:20px}
 #pane section{margin-bottom:14px}
+#pane section[data-pane=locks] label{margin-top:18px;display:block}
 #fSet #cSave{position:sticky;bottom:12px}
+.tile.locked{display:grid;place-items:center;align-content:center;gap:6px;background:repeating-linear-gradient(135deg,#17140d,#17140d 10px,#1d1910 10px,#1d1910 20px);color:var(--gold)}
+.tile.locked svg{width:34px;height:34px}.tile.locked b{position:static;background:none;color:var(--text);font-weight:400;font-size:12px;text-align:center;white-space:pre-line}
+#unlock{width:min(92vw,420px)}#unlock h2{font-weight:500;font-size:20px;margin:6px 4px}
+.lockrow{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}.lockrow span{min-width:0;overflow-wrap:anywhere}
+.lockrow button{width:auto;padding:8px 14px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -152,6 +158,7 @@ button{touch-action:manipulation}
         <button type="button" class="mcard" data-open="mark"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg></span><b>ลายน้ำ</b><small id="mmark">ใส่ตอนบันทึกรูป</small></button>
         <button type="button" class="mcard" data-open="stats"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><b>สถิติการใช้งาน</b><small id="mstats">ค้นหา เจอรูป บันทึกรูป</small></button>
         <button type="button" class="mcard" data-open="qr"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v7M14 20h3"/></svg></span><b>QR ของเว็บ</b><small id="mqr">บันทึกไปพิมพ์หรือแชร์</small></button>
+        <button type="button" class="mcard" data-open="locks"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></span><b>รหัสรูปของลูกค้า</b><small id="mlocks">ตั้งรหัสรายงานหรือรายไฟล์</small></button>
         <button type="button" class="mcard" data-open="pass"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><b>รหัสผู้ดูแล</b><small id="mpass">เปลี่ยนรหัสผ่าน</small></button>
       </div>
       <div id="pane" hidden>
@@ -194,6 +201,20 @@ button{touch-action:manipulation}
           <div class="row"><button type="button" class="ghost" id="statsReload">โหลดสถิติใหม่</button></div>
           <div class="msg" id="mStats" role="status"></div>
         </section>
+        <section data-pane="locks">
+          <p class="hint">ลูกค้าที่ค้นเจอรูปในงานหรือไฟล์ที่ตั้งรหัสไว้ จะเห็นเป็นช่องล็อก ต้องใส่รหัสก่อนจึงดูและบันทึกได้ รหัสของไฟล์ใช้แทนรหัสของงาน เว้นรหัสว่างแล้วกดตั้งเพื่อเอารหัสออก</p>
+          <label for="lAlbum">รหัสรายงาน</label>
+          <select id="lAlbum"></select>
+          <input type="text" id="lAlbumPw" placeholder="รหัสสำหรับงานนี้ (4 ตัวขึ้นไป)" autocomplete="off">
+          <div class="row"><button type="button" id="lAlbumSet">ตั้งรหัสงาน</button><button type="button" class="ghost" id="lAlbumDel">เอารหัสออก</button></div>
+          <label for="lFile">รหัสรายไฟล์</label>
+          <input type="text" id="lFile" placeholder="ชื่อไฟล์ เช่น IMG_0001.jpg หรือลิงก์ไฟล์ Drive" autocomplete="off" spellcheck="false">
+          <input type="text" id="lFilePw" placeholder="รหัสสำหรับไฟล์นี้ (4 ตัวขึ้นไป)" autocomplete="off">
+          <div class="row"><button type="button" id="lFileSet">ตั้งรหัสไฟล์</button><button type="button" class="ghost" id="lFileDel">เอารหัสออก</button></div>
+          <p class="hint" style="margin:14px 0 0">ไฟล์ที่ตั้งรหัสไว้</p>
+          <div id="lFiles"></div>
+          <div class="msg" id="mLocks" role="status"></div>
+        </section>
         <section data-pane="qr">
           <div id="qrOut" hidden>
             <img id="qrImg" alt="QR เข้างาน" style="display:block;width:100%;max-width:320px;margin:0 auto;border-radius:12px">
@@ -213,6 +234,14 @@ button{touch-action:manipulation}
   <h2 style="font-weight:500;font-size:20px">บันทึกรูป</h2>
   <div class="msg" id="mBatch" role="status"></div><div class="bar"><i id="bProg"></i></div>
   <div class="row"><button id="bGo" hidden></button><button class="ghost" id="bClose">ปิด</button></div>
+</dialog>
+
+<dialog id="unlock">
+  <h2>ใส่รหัสเพื่อดูรูป</h2>
+  <p class="hint" style="margin:4px">บางรูปถูกล็อกโดยผู้ดูแล ใส่รหัสที่ได้รับจากช่างภาพ ใส่รหัสเดียวปลดล็อกได้ทุกรูปที่ใช้รหัสนั้น</p>
+  <form id="fUnlock"><input type="password" id="uPass" autocomplete="off" placeholder="รหัสผ่าน" aria-label="รหัสผ่าน" required>
+    <div class="row"><button id="uGo">ปลดล็อก</button><button type="button" class="ghost" id="uClose">ปิด</button></div></form>
+  <div class="msg" id="mUnlock" role="status"></div>
 </dialog>
 
 <dialog id="view"><img id="big" alt="รูปที่เลือก"><div class="row"><button id="save" disabled>บันทึกรูปต้นฉบับ</button><button class="ghost" id="close">ปิด</button></div><div class="msg" id="mView"></div></dialog>
@@ -604,9 +633,11 @@ function render(results) {
     const more = document.createElement('span'), soft = document.createElement('span');
     more.className = 'more'; more.setAttribute('role', 'button'); soft.className = 'soft'; soft.textContent = 'อาจเบลอ'; more.hidden = soft.hidden = true;
     t.append(img, tag, more, soft); $('grid').append(t); t.dataset.id = r.id;
-    const item = { r, tile: t, more, soft }; info.set(r.id, item);
+    if (r.locked) { t.classList.add('locked'); t.insertAdjacentHTML('afterbegin', LOCK_SVG); img.hidden = true; tag.textContent = (r.lockKind === 'file' ? 'ไฟล์นี้ล็อกอยู่' : 'งานนี้ล็อกอยู่') + '\nแตะเพื่อใส่รหัส'; }
+    const item = { r, tile: t, more, soft, img, tag }; info.set(r.id, item);
     let retry = null, preview = '';
     t.onclick = () => {
+      if (r.locked) return openUnlock();
       if (picking) { selected.has(r.id) ? selected.delete(r.id) : selected.add(r.id); paint(); }
       else if (retry) { const again = retry; retry = null; tag.textContent = 'กำลังโหลด'; again(); }
       else if (preview) openPhoto(r, preview);
@@ -621,7 +652,8 @@ function render(results) {
         if (analysed && mine === session) arrange();
       } catch (e) { tag.textContent = 'แตะเพื่อลองใหม่'; retry = load; }
     };
-    return load;
+    item.load = load; item.setPreview = v => { preview = v; };
+    return r.locked ? async () => {} : load;
   });
   // โหลดทีละ 4 รูป เพื่อไม่ให้เซิร์ฟเวอร์แน่นเมื่อใช้พร้อมกันหลายคน
   const thumbs = Array.from({ length: 4 }, async () => { while (queue.length && mine === session) await queue.shift()(); });
@@ -631,7 +663,7 @@ function render(results) {
     if (mine !== session) return;
     analysed = true; arrange();
     if (navigator.connection && navigator.connection.saveData) return;
-    const early = results.slice(0, lowMemory ? 0 : 6);
+    const early = results.filter(r => !r.locked).slice(0, lowMemory ? 0 : 6);
     await Promise.all(Array.from({ length: 2 }, async () => { while (early.length && mine === session) await getOriginal(early.shift()).catch(() => {}); }));
   });
 }
@@ -699,8 +731,32 @@ function setPicking(on) {
 }
 $('pickMode').onclick = () => setPicking(!picking);
 $('selAll').onclick = () => { const list = inView(); if (selected.size === list.length) selected.clear(); else list.forEach(r => selected.add(r.id)); paint(); };
-$('saveAll').onclick = () => saveMany(inView());
-$('saveSel').onclick = () => saveMany(found.filter(r => selected.has(r.id)));
+const unlocked = list => { const ok = list.filter(r => !r.locked); if (ok.length < list.length) { if (!ok.length) { openUnlock(); return null; } alert('มี ' + (list.length - ok.length) + ' รูปที่ยังล็อกอยู่ จะบันทึกเฉพาะรูปที่ปลดล็อกแล้ว'); } return ok; };
+$('saveAll').onclick = () => { const l = unlocked(inView()); if (l) saveMany(l); };
+$('saveSel').onclick = () => { const l = unlocked(found.filter(r => selected.has(r.id))); if (l) saveMany(l); };
+
+/* ปลดล็อกรูปด้วยรหัส */
+const LOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+function openUnlock() { $('uPass').value = ''; say('mUnlock', ''); $('unlock').showModal(); $('uPass').focus(); }
+$('uClose').onclick = () => $('unlock').close();
+$('fUnlock').onsubmit = async e => {
+  e.preventDefault(); $('uGo').disabled = true; say('mUnlock', 'กำลังตรวจรหัส');
+  try {
+    const ids = found.filter(r => r.locked).map(r => r.id);
+    const o = await api('unlock', { ids, code: $('uPass').value });
+    const got = ids.filter(id => o.tokens[id]);
+    if (!got.length) return say('mUnlock', o.blocked ? 'ใส่รหัสผิดหลายครั้ง กรุณารอ 10 นาทีแล้วลองใหม่' : 'รหัสไม่ถูกต้อง', true);
+    const queue = got.map(id => {
+      const x = info.get(id); Object.assign(x.r, o.tokens[id], { locked: false });
+      x.tile.classList.remove('locked'); x.tile.querySelector('svg').remove(); x.img.hidden = false; x.tag.textContent = 'กำลังโหลด';
+      return x.load;
+    });
+    $('unlock').close(); const mine = session;
+    await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length && mine === session) await queue.shift()(); }));
+    if (mine === session) { analysed = true; arrange(); }
+  } catch (err) { say('mUnlock', err.message, true); }
+  finally { $('uGo').disabled = false; }
+};
 
 let batchRun = 0;
 $('bClose').onclick = () => $('batch').close();
@@ -805,7 +861,7 @@ $('qrCopy').onclick = async () => {
 
 /* ผู้ดูแล */
 /* เมนูผู้ดูแล */
-const PANES = { index: 'จัดการดัชนีรูป', folders: 'โฟลเดอร์รูป', search: 'การค้นหา', mark: 'ลายน้ำ', stats: 'สถิติการใช้งาน', qr: 'QR ของเว็บ', pass: 'รหัสผู้ดูแล' };
+const PANES = { locks: 'รหัสรูปของลูกค้า', index: 'จัดการดัชนีรูป', folders: 'โฟลเดอร์รูป', search: 'การค้นหา', mark: 'ลายน้ำ', stats: 'สถิติการใช้งาน', qr: 'QR ของเว็บ', pass: 'รหัสผู้ดูแล' };
 const SAVE_PANES = ['folders', 'search', 'mark', 'pass'];
 function backToMenu() { $('pane').hidden = true; $('menu').hidden = false; say('mSet', ''); }
 function openPane(name) {
@@ -813,6 +869,7 @@ function openPane(name) {
   document.querySelectorAll('#pane [data-pane]').forEach(e => e.hidden = e.dataset.pane !== name);
   $('fSet').hidden = !SAVE_PANES.includes(name);
   if (name === 'stats') loadStats();
+  if (name === 'locks') loadLocks();
   if (name === 'qr') $('makeQr').onclick();
   window.scrollTo(0, 0);
 }
@@ -902,6 +959,40 @@ $('fAdmin').onsubmit = async e => {
   loadStats();
   startAuto();
 };
+
+/* รหัสรูปของลูกค้า */
+async function loadLocks() {
+  say('mLocks', 'กำลังอ่านรายการ');
+  try {
+    const o = await api('adminLocks', { password });
+    $('lAlbum').textContent = '';
+    o.albums.forEach(a => { const op = document.createElement('option'); op.value = a.name; op.textContent = a.name + (a.locked ? '  (ตั้งรหัสแล้ว)' : ''); $('lAlbum').append(op); });
+    if (!o.albums.length) { const op = document.createElement('option'); op.textContent = 'ยังไม่มีงาน'; op.value = ''; $('lAlbum').append(op); }
+    $('lFiles').textContent = '';
+    o.files.forEach(f => {
+      const row = document.createElement('div'), nm = document.createElement('span'), b = document.createElement('button');
+      row.className = 'lockrow'; nm.textContent = f.name; b.type = 'button'; b.className = 'ghost'; b.textContent = 'เอารหัสออก';
+      b.onclick = () => setLock('file', f.id, '');
+      row.append(nm, b); $('lFiles').append(row);
+    });
+    if (!o.files.length) $('lFiles').textContent = 'ยังไม่มี';
+    $('mlocks').textContent = o.albums.filter(a => a.locked).length + ' งาน ' + o.files.length + ' ไฟล์ ที่ตั้งรหัสไว้';
+    say('mLocks', '');
+  } catch (e) { say('mLocks', e.message.includes('คำสั่งไม่ถูกต้อง') ? 'ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน' : e.message, true); }
+}
+async function setLock(type, target, pw) {
+  say('mLocks', 'กำลังบันทึก');
+  try {
+    const o = await api('adminSetLock', { password, type, target, lockPassword: pw });
+    await loadLocks();
+    say('mLocks', o.removed ? 'เอารหัสออกแล้ว' : 'ตั้งรหัสแล้ว ' + o.changed + ' รายการ');
+    if (type === 'file') { $('lFile').value = ''; $('lFilePw').value = ''; } else $('lAlbumPw').value = '';
+  } catch (e) { say('mLocks', e.message, true); }
+}
+$('lAlbumSet').onclick = () => setLock('album', $('lAlbum').value, $('lAlbumPw').value);
+$('lAlbumDel').onclick = () => setLock('album', $('lAlbum').value, '');
+$('lFileSet').onclick = () => setLock('file', $('lFile').value, $('lFilePw').value);
+$('lFileDel').onclick = () => setLock('file', $('lFile').value, '');
 
 /* สถิติการใช้งาน */
 let stats = null;
