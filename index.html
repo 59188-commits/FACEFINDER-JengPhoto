@@ -925,7 +925,10 @@ $('qrCopy').onclick = async () => {
   const denyHelp = isIOS
     ? 'กล้องถูกปิดอยู่ ไปที่ ตั้งค่า > แอป > Safari > กล้อง แล้วเลือก "อนุญาต" จากนั้นเปิดเว็บใหม่'
     : 'กล้องถูกปิดอยู่ แตะไอคอนตั้งค่าข้างที่อยู่เว็บ > สิทธิ์ > กล้อง แล้วเลือก "อนุญาต"';
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (isIOS && !standalone) $('camHint').textContent = 'บน iPhone ให้เลือก "อนุญาต" แล้วแตะ aA ข้างที่อยู่เว็บ > การตั้งค่าเว็บไซต์ > กล้อง > อนุญาต ครั้งต่อไป Safari จะไม่ถามอีก';
   function paint() {
+    if (isIOS && standalone) { $('camAsk').hidden = true; return; } // แอปบนหน้าจอโฮมของ iPhone ถามทุกครั้งที่เปิด ไม่มีวิธีจำ ให้ถามตอนสแกนครั้งเดียว
     if (state === 'granted') { $('camAsk').hidden = true; mark(); return; }
     if (state === 'denied') { $('camAsk').hidden = false; $('camBtn').hidden = true; $('camHint').textContent = denyHelp; return; }
     $('camBtn').hidden = false; $('camAsk').hidden = state === 'unknown' && had(); // บางเบราว์เซอร์ถามสถานะไม่ได้ ใช้ที่จำไว้
