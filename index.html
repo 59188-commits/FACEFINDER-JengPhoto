@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Jeng Photo | ค้นหารูปของคุณ</title>
 <meta name="theme-color" content="#0b0b0b">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preload" as="script" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/tiny_face_detector_model-weights_manifest.json">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/tiny_face_detector_model.bin">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/face_landmark_68_model-weights_manifest.json">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/face_landmark_68_model.bin">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/face_recognition_model-weights_manifest.json">
+<link rel="preload" as="fetch" crossorigin href="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/face_recognition_model.bin">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
@@ -315,11 +323,15 @@ async function detect(source, minConfidence) {
   await loadHeavy();
   return run(source, new faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 100 }));
 }
+/* ขนาด 224 ใช้ทั้งตอนตรวจใบหน้าสดและตอนอ่านใบหน้า ทำให้ GPU คอมไพล์ชุดคำสั่งแค่ชุดเดียว (ไม่สะดุดตอนสแกน) */
+const QUICK = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: .5 });
 async function detectSelfie(source) {
   await loadLight();
-  const found = await run(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: .5 }));
+  let found = await run(source, QUICK());
+  if (!found.length) found = await run(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: .4 }));
   return found.length ? found : detect(source, 0.6);
 }
+const timeout = (p, ms, msg) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(msg)), ms))]);
 
 function loadImage(src) {
   return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('เปิดรูปไม่ได้')); i.src = src; });
@@ -331,11 +343,21 @@ function toCanvas(src, w, h, max) {
   return c;
 }
 
-/* เตรียมระบบอ่านใบหน้าตั้งแต่เปิดเว็บ จะได้ไม่ต้องรอตอนสแกน */
-window.addEventListener('load', () => loadModels().then(async () => {
-  const c = Object.assign(document.createElement('canvas'), { width: 320, height: 320 });
-  try { await run(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416 })); await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 })); } catch (e) {}
-}).catch(() => {}));
+/* เตรียมระบบอ่านใบหน้าตั้งแต่เปิดเว็บ: โหลดโมเดล แล้ววิ่งผ่านโมเดลครบทั้งสามตัวหนึ่งรอบ จะได้ไม่ค้างตอนสแกนจริง */
+let warm = null;
+function prepare() {
+  return warm || (warm = (async () => {
+    await timeout(loadModels(), 60000, 'โหลดโมเดลช้าเกินไป');
+    try { await faceapi.tf.ready(); } catch (e) {}
+    const blank = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+    try {
+      await faceapi.detectAllFaces(blank(256, 256), QUICK());
+      await faceapi.nets.faceLandmark68Net.detectLandmarks(blank(112, 112));
+      await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(blank(150, 150));
+    } catch (e) {}
+  })().catch(e => { warm = null; throw e; }));
+}
+window.addEventListener('load', () => { (window.requestIdleCallback || setTimeout)(() => prepare().catch(() => {})); });
 
 /* เบราว์เซอร์ในแอป (LINE, Facebook, Instagram) มักเปิดกล้องหรือบันทึกไฟล์ไม่ได้ */
 (function () {
@@ -372,15 +394,16 @@ const nap = ms => new Promise(r => setTimeout(r, ms));
 
 async function guide(tok) {
   const v = $('video'), probe = document.createElement('canvas'), cx = probe.getContext('2d', { willReadFrequently: true });
-  const opt = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: .5 });
+  const opt = QUICK();
   let good = 0;
   while (tok === scanTok && stream) {
     if (!v.videoWidth || v.paused) { await nap(80); continue; }
     const k = 256 / Math.max(v.videoWidth, v.videoHeight);
     probe.width = Math.round(v.videoWidth * k); probe.height = Math.round(v.videoHeight * k);
     cx.drawImage(v, 0, 0, probe.width, probe.height);
-    let det = null;
+    let det = null; const t0 = performance.now();
     try { det = await faceapi.detectSingleFace(probe, opt); } catch (e) {}
+    const took = performance.now() - t0; // เครื่องช้าให้พักมากขึ้น หน้าจอจะไม่ค้าง
     if (tok !== scanTok) return;
     let msg = 'นำใบหน้าของคุณเข้ามาอยู่ในวงกลม', ok = false;
     if (det) {
@@ -396,7 +419,7 @@ async function guide(tok) {
     ring(Math.round(Math.min(1, good / NEED) * TICKS)); $('scanbox').classList.toggle('ok', good > 0);
     say('mScan', msg);
     if (good >= NEED) return capture(tok);
-    await nap(20);
+    await nap(Math.max(30, took));
   }
 }
 function startGuide() {
@@ -412,16 +435,25 @@ async function capture() {
 }
 
 async function openScan() {
-  show('vScan'); stopCam(); scanTok++; loadInfo(); ring(0); $('shot').disabled = true; say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
-  const cam = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } } }); // ขอกล้องพร้อมโหลดโมเดล
-  cam.catch(() => {});
-  try { await loadModels(); } catch (e) { cam.then(s => s.getTracks().forEach(t => t.stop()), () => {}); return say('mScan', e.message, true); }
+  show('vScan'); stopCam(); const my = ++scanTok; loadInfo(); ring(0); $('shot').disabled = true;
+  say('mScan', 'กำลังเปิดกล้อง');
+  prepare().catch(() => {}); // โหลดโมเดลไปพร้อมกับขอกล้อง
   try {
-    const s = await cam;
-    if ($('vScan').hidden) return s.getTracks().forEach(t => t.stop());
-    stopCam(); stream = s; $('video').srcObject = s; await $('video').play();
-    $('shot').disabled = false; startGuide();
-  } catch (e) { say('mScan', 'เปิดกล้องไม่ได้ ใช้ปุ่มเลือกรูปแทนได้', true); }
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } } });
+    if ($('vScan').hidden || my !== scanTok) return st.getTracks().forEach(t => t.stop());
+    stream = st; $('video').srcObject = st; await $('video').play(); // เห็นภาพกล้องทันที ไม่ต้องรอโมเดล
+  } catch (e) { return say('mScan', 'เปิดกล้องไม่ได้ ใช้ปุ่มเลือกรูปแทนได้', true); }
+  busy(true); say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
+  for (let n = 1; ; n++) {
+    try { await prepare(); break; }
+    catch (e) {
+      if ($('vScan').hidden || !stream) return;
+      if (n >= 3) { busy(false); $('shot').disabled = false; $('shot').textContent = 'ลองใหม่'; $('shot').onclick = () => { $('shot').textContent = 'สแกนทันที'; $('shot').onclick = shotNow; openScan(); }; return say('mScan', e.message + ' แตะลองใหม่', true); }
+      say('mScan', 'กำลังโหลดโมเดลอีกครั้ง (' + n + '/3)'); await nap(1500);
+    }
+  }
+  if ($('vScan').hidden || !stream) return;
+  busy(false); $('shot').disabled = false; startGuide();
 }
 
 async function search(canvases) {
@@ -429,24 +461,30 @@ async function search(canvases) {
   $('shot').disabled = $('pick').disabled = true;
   try {
     say('mScan', 'กำลังอ่านใบหน้า');
+    await timeout(prepare(), 60000, 'ระบบยังไม่พร้อม ลองใหม่อีกครั้ง');
+    const read = async c => { const f = await timeout(detectSelfie(c), 20000, 'อ่านใบหน้านานเกินไป ลองใหม่อีกครั้ง'); return f.length ? f.sort((a, b) => b.area - a.area)[0].d : null; };
     const descriptors = [];
-    for (const c of canvases) {
-      const faces = await detectSelfie(c);
-      if (faces.length) descriptors.push(faces.sort((a, b) => b.area - a.area)[0].d);
+    let out = null;
+    for (const c of canvases) {                    // ใช้ภาพแรกก่อนเพื่อความเร็ว ไม่เจอค่อยลองภาพถัดไป
+      const d = await read(c);
+      if (!d) continue;
+      descriptors.push(d);
+      say('mScan', 'กำลังค้นหารูปของคุณ');
+      out = await api('search', { descriptors });
+      if (out.results.length) break;
     }
     if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
-    say('mScan', 'กำลังค้นหารูปของคุณ');
-    const out = await api('search', { descriptors });
     if (!$('vScan').hidden) {
       watermark = !!out.watermark; busy(false); render(out.results);
-      api('counted', { found: out.results.length, albums: [...new Set(out.results.map(r => r.album).filter(Boolean))] }).catch(() => {}); // สถิตินับแยก ไม่หน่วงการแสดงผล
+      api('counted', { found: out.results.length, albums: [...new Set(out.results.map(r => r.album).filter(Boolean))] }).catch(() => {});
     }
   } catch (e) { say('mScan', e.message, true); }
   busy(false); $('pick').disabled = false; $('shot').disabled = !stream;
   if (!$('vScan').hidden && stream) setTimeout(startGuide, 1500);
 }
 
-$('shot').onclick = () => { $('shot').disabled = true; capture(); };
+const shotNow = () => { $('shot').disabled = true; capture(); };
+$('shot').onclick = shotNow;
 $('pick').onclick = () => $('file').click();
 $('file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
