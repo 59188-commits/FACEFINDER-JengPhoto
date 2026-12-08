@@ -67,6 +67,16 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 .tile .soft{top:44px;color:#ffc9a8}
 .tile{content-visibility:auto;touch-action:manipulation}
 button{touch-action:manipulation}
+#vScan .card{text-align:center}
+.scanbox{position:relative;width:min(100%,340px);aspect-ratio:1;margin:6px auto 0}
+.scanbox svg{position:absolute;inset:0;width:100%;height:100%}
+.scanbox line{stroke:#3a362c;stroke-width:3.4;stroke-linecap:round;transition:stroke .12s}
+.scanbox line.on{stroke:var(--gold)}
+.disc{position:absolute;inset:14%;border-radius:50%;overflow:hidden;background:#000;box-shadow:0 0 0 2px var(--line);transition:box-shadow .2s}
+.disc video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.scanbox.ok .disc{box-shadow:0 0 0 2px var(--gold)}
+.scanTitle{min-height:56px;margin-top:18px;font-weight:500;font-size:19px;line-height:1.4;color:var(--text)}.scanTitle.err{color:var(--bad)}
+.scanSub{color:var(--muted);font-size:14px;margin:2px 0 4px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -89,9 +99,13 @@ button{touch-action:manipulation}
 <section id="vScan" hidden>
   <div class="card">
     <div id="albumBox" hidden><label for="album">เลือกงาน</label><select id="album"></select></div>
-    <div class="cam"><video id="video" playsinline muted autoplay></video><div class="frame"></div></div>
-    <div class="msg" id="mScan" role="status"></div>
-    <div class="row"><button id="shot" disabled>สแกนใบหน้า</button></div>
+    <div class="scanbox" id="scanbox">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><g id="ticks"></g></svg>
+      <div class="disc"><video id="video" playsinline muted autoplay></video></div>
+    </div>
+    <div class="scanTitle" id="mScan" role="status"></div>
+    <p class="scanSub">ระบบสแกนให้อัตโนมัติ ไม่ต้องกดถ่าย</p>
+    <div class="row"><button class="ghost" id="shot" disabled>สแกนทันที</button></div>
     <div class="row"><button class="ghost" id="pick">เลือกรูปเซลฟี่จากเครื่อง</button></div>
     <input type="file" id="file" accept="image/*" hidden>
   </div>
@@ -217,7 +231,7 @@ const loadHeavy = () => heavy || (heavy = Promise.all([loadCore(), faceapi.nets.
 const loadLight = () => light || (light = Promise.all([loadCore(), faceapi.nets.tinyFaceDetector.loadFromUri(MODELS)]).catch(failLoad(() => light = null)));
 async function loadModels() {
   if (!window.faceapi) throw new Error('โหลดไลบรารีใบหน้าไม่สำเร็จ');
-  await (isAndroid ? loadLight() : loadHeavy());
+  await loadLight(); // ตัวเล็ก โหลดไว สแกนเร็ว ส่วนตัวใหญ่ (SSD) โหลดเฉพาะเมื่อจำเป็น
 }
 
 async function run(source, options) {
@@ -229,12 +243,9 @@ async function detect(source, minConfidence) {
   return run(source, new faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 100 }));
 }
 async function detectSelfie(source) {
-  if (isAndroid) {
-    await loadLight();
-    const found = await run(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: .5 }));
-    if (found.length) return found;
-  }
-  return detect(source, 0.6);
+  await loadLight();
+  const found = await run(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: .5 }));
+  return found.length ? found : detect(source, 0.6);
 }
 
 function loadImage(src) {
@@ -250,7 +261,7 @@ function toCanvas(src, w, h, max) {
 /* เตรียมระบบอ่านใบหน้าตั้งแต่เปิดเว็บ จะได้ไม่ต้องรอตอนสแกน */
 window.addEventListener('load', () => loadModels().then(async () => {
   const c = Object.assign(document.createElement('canvas'), { width: 320, height: 320 });
-  try { await run(c, isAndroid ? new faceapi.TinyFaceDetectorOptions({ inputSize: 416 }) : new faceapi.SsdMobilenetv1Options()); } catch (e) {}
+  try { await run(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 416 })); await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 })); } catch (e) {}
 }).catch(() => {}));
 
 /* เบราว์เซอร์ในแอป (LINE, Facebook, Instagram) มักเปิดกล้องหรือบันทึกไฟล์ไม่ได้ */
@@ -271,20 +282,77 @@ window.addEventListener('load', () => loadModels().then(async () => {
 /* ผู้ใช้ทั่วไป */
 $('fLogin').onsubmit = e => { e.preventDefault(); openScan(); };
 
-function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+function stopCam() { scanTok++; clearInterval(chase); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+
+/* ---------- สแกนใบหน้าแบบวงแหวน ---------- */
+const TICKS = 60, NEED = 4;
+let scanTok = 0, chase = 0;
+$('ticks').innerHTML = Array.from({ length: TICKS }, (_, i) => `<line x1="100" y1="5" x2="100" y2="17" transform="rotate(${i * 360 / TICKS} 100 100)"/>`).join('');
+function ring(n) { const t = $('ticks').children; for (let i = 0; i < t.length; i++) t[i].classList.toggle('on', i < n); }
+function busy(on) {
+  clearInterval(chase);
+  if (!on) return ring(0);
+  let p = 0;
+  chase = setInterval(() => { const t = $('ticks').children; p = (p + 2) % TICKS; for (let i = 0; i < TICKS; i++) t[i].classList.toggle('on', (i - p + TICKS) % TICKS < 18); }, 40);
+}
+const nap = ms => new Promise(r => setTimeout(r, ms));
+
+async function guide(tok) {
+  const v = $('video'), probe = document.createElement('canvas'), cx = probe.getContext('2d', { willReadFrequently: true });
+  const opt = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: .5 });
+  let good = 0;
+  while (tok === scanTok && stream) {
+    if (!v.videoWidth || v.paused) { await nap(80); continue; }
+    const k = 256 / Math.max(v.videoWidth, v.videoHeight);
+    probe.width = Math.round(v.videoWidth * k); probe.height = Math.round(v.videoHeight * k);
+    cx.drawImage(v, 0, 0, probe.width, probe.height);
+    let det = null;
+    try { det = await faceapi.detectSingleFace(probe, opt); } catch (e) {}
+    if (tok !== scanTok) return;
+    let msg = 'นำใบหน้าของคุณเข้ามาอยู่ในวงกลม', ok = false;
+    if (det) {
+      const b = det.box, s = Math.min(probe.width, probe.height);
+      const x = (b.x + b.width / 2 - (probe.width - s) / 2) / s, y = (b.y + b.height / 2 - (probe.height - s) / 2) / s, size = b.width / s;
+      if (size < .3) msg = 'เข้าใกล้อีกนิด';
+      else if (size > .85) msg = 'ถอยออกเล็กน้อย';
+      else if (Math.abs(x - .5) > .16 || Math.abs(y - .5) > .2) msg = 'ขยับให้ใบหน้าอยู่กลางวงกลม';
+      else if (det.score < .6) msg = 'ในที่แสงสว่างกว่านี้';
+      else { ok = true; msg = 'ค้างไว้สักครู่'; }
+    }
+    good = ok ? good + 1 : Math.max(0, good - 2);
+    ring(Math.round(Math.min(1, good / NEED) * TICKS)); $('scanbox').classList.toggle('ok', good > 0);
+    say('mScan', msg);
+    if (good >= NEED) return capture(tok);
+    await nap(20);
+  }
+}
+function startGuide() {
+  const tok = ++scanTok; ring(0); $('scanbox').classList.remove('ok');
+  if (stream) { say('mScan', 'นำใบหน้าของคุณเข้ามาอยู่ในวงกลม'); guide(tok).catch(() => {}); }
+}
+async function capture() {
+  scanTok++; // หยุดลูปตรวจ
+  const v = $('video'), frames = [toCanvas(v, v.videoWidth, v.videoHeight, 640)];
+  await nap(100);
+  if (v.videoWidth) frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 640));
+  search(frames);
+}
 
 async function openScan() {
-  show('vScan'); stopCam(); loadInfo(); $('shot').disabled = true; say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
-  try { await loadModels(); } catch (e) { return say('mScan', e.message, true); }
+  show('vScan'); stopCam(); scanTok++; loadInfo(); ring(0); $('shot').disabled = true; say('mScan', 'กำลังเตรียมระบบ ครั้งแรกอาจใช้เวลาสักครู่');
+  const cam = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } } }); // ขอกล้องพร้อมโหลดโมเดล
+  cam.catch(() => {});
+  try { await loadModels(); } catch (e) { cam.then(s => s.getTracks().forEach(t => t.stop()), () => {}); return say('mScan', e.message, true); }
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 } } });
+    const s = await cam;
     if ($('vScan').hidden) return s.getTracks().forEach(t => t.stop());
     stopCam(); stream = s; $('video').srcObject = s; await $('video').play();
-    $('shot').disabled = false; say('mScan', 'วางใบหน้าให้อยู่ในกรอบ ในที่แสงสว่าง');
+    $('shot').disabled = false; startGuide();
   } catch (e) { say('mScan', 'เปิดกล้องไม่ได้ ใช้ปุ่มเลือกรูปแทนได้', true); }
 }
 
 async function search(canvases) {
+  scanTok++; busy(true);
   $('shot').disabled = $('pick').disabled = true;
   try {
     say('mScan', 'กำลังอ่านใบหน้า');
@@ -296,17 +364,16 @@ async function search(canvases) {
     if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
     say('mScan', 'กำลังค้นหารูปของคุณ');
     const out = await api('search', { descriptors });
-    if (!$('vScan').hidden) { watermark = !!out.watermark; render(out.results); }
+    if (!$('vScan').hidden) {
+      watermark = !!out.watermark; busy(false); render(out.results);
+      api('counted', { found: out.results.length, albums: [...new Set(out.results.map(r => r.album).filter(Boolean))] }).catch(() => {}); // สถิตินับแยก ไม่หน่วงการแสดงผล
+    }
   } catch (e) { say('mScan', e.message, true); }
-  $('pick').disabled = false; $('shot').disabled = !stream;
+  busy(false); $('pick').disabled = false; $('shot').disabled = !stream;
+  if (!$('vScan').hidden && stream) setTimeout(startGuide, 1500);
 }
 
-$('shot').onclick = async () => {
-  $('shot').disabled = true;
-  const v = $('video'), frames = [];
-  for (let i = 0; i < 2; i++) { if (i) await new Promise(r => setTimeout(r, 150)); frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 640)); }
-  search(frames);
-};
+$('shot').onclick = () => { $('shot').disabled = true; capture(); };
 $('pick').onclick = () => $('file').click();
 $('file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
