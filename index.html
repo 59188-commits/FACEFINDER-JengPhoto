@@ -122,6 +122,13 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .loader small{color:var(--muted);font-weight:300}
 .loader .dots span{display:inline-block;animation:dots 1.2s infinite}.loader .dots span:nth-child(2){animation-delay:.2s}.loader .dots span:nth-child(3){animation-delay:.4s}
 .skel{color:transparent!important;border-radius:8px;background:linear-gradient(90deg,#1a160d 25%,#2a2314 50%,#1a160d 75%);background-size:200% 100%;animation:shimmer 1.2s linear infinite}
+.pickGrid{display:grid;gap:10px;margin:16px 0 4px}
+.pick{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:16px 18px;border-radius:18px;background:var(--bg);background-image:none;color:var(--text);border:1px solid var(--line);font-weight:400}
+.pick .txt{display:grid;gap:2px;min-width:0}.pick b{font-weight:500;font-size:17px;overflow-wrap:anywhere}.pick small{color:var(--muted);font-size:13px;font-weight:300}
+.pick svg{flex:none;width:22px;height:22px;color:var(--gold)}
+.pick:active{border-color:var(--gold)}
+.chosen{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:14px;font-size:14px}
+.chosen span{min-width:0;overflow-wrap:anywhere}.chosen button{width:auto;padding:7px 14px;font-size:14px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -149,9 +156,25 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   </div>
 </section>
 
+<section id="vPick" hidden>
+  <div class="card">
+    <h1>เลือกงานของคุณ</h1>
+    <p class="sub">เลือกงานที่คุณไปร่วม แล้วสแกนใบหน้าเพื่อหารูปของคุณในงานนั้น</p>
+    <div id="pickLoad" class="loader" role="status"><div class="orb"><i></i><b id="pLogo"></b></div><p>กำลังโหลดรายชื่องาน</p></div>
+    <div id="pickList" class="pickGrid" hidden></div>
+    <form id="pickCode" hidden>
+      <p class="sub" style="margin-top:14px">งาน <b id="pickName"></b> ต้องใช้รหัส ขอรหัสได้จากช่างภาพหรือผู้จัดงาน</p>
+      <label for="pickPass">รหัสของงาน</label><input type="password" id="pickPass" autocomplete="off" required>
+      <button id="pickGo">ยืนยันรหัส</button>
+      <button type="button" class="ghost" id="pickBack" style="margin-top:8px">เลือกงานอื่น</button>
+    </form>
+    <div class="msg" id="mPick" role="status"></div>
+  </div>
+</section>
+
 <section id="vScan" hidden>
   <div class="card">
-    <div id="albumBox" hidden><label for="album">เลือกงาน</label><select id="album"></select></div>
+    <div class="chosen" id="chosen" hidden><span id="chosenName"></span><button type="button" class="ghost" id="changeAlbum">เปลี่ยนงาน</button></div>
     <div class="scanbox" id="scanbox">
       <svg viewBox="0 0 200 200" aria-hidden="true"><g id="ticks"></g></svg>
       <div class="disc"><video id="video" playsinline muted autoplay></video></div>
@@ -301,7 +324,7 @@ const $ = id => document.getElementById(id);
 let password = '', stream = null, models = null, pending = [], stopFlag = false, session = 0, current = null;
 
 function say(id, text, err) { $(id).textContent = text; $(id).classList.toggle('err', !!err); }
-function show(v) { ['vLogin','vScan','vResult','vAdmin'].forEach(x => $(x).hidden = x !== v); if (v !== 'vScan') stopCam(); }
+function show(v) { ['vLogin','vPick','vScan','vResult','vAdmin'].forEach(x => $(x).hidden = x !== v); if (v !== 'vScan') stopCam(); }
 
 async function api(action, data) {
   if (!API_URL.startsWith('https://')) throw new Error('ยังไม่ได้ใส่ API_URL ในไฟล์ index.html');
@@ -396,7 +419,46 @@ window.addEventListener('load', () => { (window.requestIdleCallback || setTimeou
 })();
 
 /* ผู้ใช้ทั่วไป */
-$('fLogin').onsubmit = e => { e.preventDefault(); openScan(); };
+/* ขั้นเลือกงาน (ก่อนสแกนหน้า): งานที่มีรหัสต้องใส่รหัสถูกก่อนจึงสแกนและค้นหาได้ */
+let chosen = { album: '', code: '' }, albumInfo = null;
+const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const ARROW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+async function startFlow() {
+  show('vPick'); $('pickList').hidden = $('pickCode').hidden = true; $('pickLoad').hidden = false; say('mPick', '');
+  prepare().catch(() => {});                          // โหลดโมเดลไปพร้อมกับที่ผู้ใช้เลือกงาน
+  let o = null;
+  try { o = await api('info', {}); } catch (e) {}
+  albumInfo = o; $('pickLoad').hidden = true;
+  if (o && !o.open) { $('pickList').hidden = true; return say('mPick', 'ตอนนี้ปิดการค้นหารูปชั่วคราว', true); }
+  const names = o ? o.albums : [], locked = o ? (o.locked || []) : [];
+  if (names.length < 2 && !locked.length) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
+  const list = $('pickList'); list.textContent = '';
+  const add = (title, sub, icon, fn) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pick';
+    b.innerHTML = '<span class="txt"><b></b><small></small></span>' + icon; b.querySelector('b').textContent = title; b.querySelector('small').textContent = sub; b.onclick = fn; list.append(b);
+  };
+  if (names.length >= 2 && names.some(n => !locked.includes(n))) add('ทุกงาน', locked.length ? 'ค้นจากงานที่ไม่ต้องใช้รหัสทั้งหมด' : 'ค้นจากทุกงานพร้อมกัน', ARROW_ICON, () => { chosen = { album: '', code: '' }; openScan(); });
+  names.forEach(n => {
+    const isLocked = locked.includes(n);
+    add(n, isLocked ? 'ต้องใช้รหัส' : 'แตะเพื่อเลือก', isLocked ? LOCK_ICON : ARROW_ICON, () => isLocked ? askCode(n) : (chosen = { album: n, code: '' }, openScan()));
+  });
+  list.hidden = false;
+}
+function askCode(name) {
+  $('pickList').hidden = true; $('pickCode').hidden = false; $('pickName').textContent = name; $('pickPass').value = ''; say('mPick', ''); $('pickPass').focus();
+}
+$('pickBack').onclick = () => { $('pickCode').hidden = true; $('pickList').hidden = false; say('mPick', ''); };
+$('pickCode').onsubmit = async e => {
+  e.preventDefault(); $('pickGo').disabled = true; say('mPick', 'กำลังตรวจรหัส');
+  try {
+    await api('albumOpen', { album: $('pickName').textContent, code: $('pickPass').value });
+    chosen = { album: $('pickName').textContent, code: $('pickPass').value }; $('pickPass').value = ''; openScan();
+  } catch (err) { say('mPick', err.message, true); }
+  $('pickGo').disabled = false;
+};
+$('changeAlbum').onclick = startFlow;
+$('pLogo').style.backgroundImage = 'url("' + document.querySelector('header img').src + '")';
+$('fLogin').onsubmit = e => { e.preventDefault(); startFlow(); };
 
 function stopCam() { scanTok++; clearInterval(chase); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 
@@ -456,7 +518,9 @@ async function capture() {
 }
 
 async function openScan() {
-  show('vScan'); stopCam(); const my = ++scanTok; loadInfo(); ring(0); $('shot').disabled = true;
+  show('vScan'); stopCam(); const my = ++scanTok; ring(0);
+  const many = albumInfo && (albumInfo.albums.length >= 2 || (albumInfo.locked || []).length);
+  $('chosen').hidden = !many; $('chosenName').textContent = 'งาน: ' + (chosen.album || 'ทุกงาน'); $('shot').disabled = true;
   say('mScan', 'กำลังเปิดกล้อง');
   prepare().catch(() => {}); // โหลดโมเดลไปพร้อมกับขอกล้อง
   try {
@@ -491,7 +555,7 @@ async function search(canvases) {
       if (!d) continue;
       descriptors.push(d);
       say('mScan', 'กำลังค้นหารูปของคุณ');
-      out = await api('search', { descriptors });
+      out = await api('search', { descriptors, album: chosen.album, code: chosen.code });
       if (out.results.length) break;
     }
     if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
@@ -499,7 +563,10 @@ async function search(canvases) {
       watermark = !!out.watermark; busy(false); render(out.results);
       api('counted', { found: out.results.length, albums: [...new Set(out.results.map(r => r.album).filter(Boolean))] }).catch(() => {});
     }
-  } catch (e) { say('mScan', e.message, true); }
+  } catch (e) {
+    say('mScan', e.message, true);
+    if (chosen.album && /รหัสของงาน|ผิดหลายครั้ง/.test(e.message)) { chosen.code = ''; setTimeout(startFlow, 2200); return busy(false); } // รหัสใช้ไม่ได้แล้ว กลับไปเลือกงาน
+  }
   busy(false); $('pick').disabled = false; $('shot').disabled = !stream;
   if (!$('vScan').hidden && stream) setTimeout(startGuide, 1500);
 }
@@ -525,12 +592,6 @@ function fillAlbums(select, names, value) {
   select.textContent = '';
   [['', 'ทุกงาน'], ...names.map(n => [n, n])].forEach(([v, text]) => select.add(new Option(text, v)));
   select.value = names.includes(value) ? value : '';
-}
-async function loadInfo() {
-  try {
-    const o = await api('info', {});
-    fillAlbums($('album'), o.albums, $('album').value); $('albumBox').hidden = o.albums.length < 2;
-  } catch (e) { $('albumBox').hidden = true; }
 }
 $('albumResult').onchange = () => { album = $('albumResult').value; selected.clear(); opened.clear(); buildKinds(); arrange(); paint(); };
 
@@ -696,7 +757,7 @@ function render(results) {
   $('rTitle').textContent = results.length ? 'พบรูปของคุณ ' + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
   $('grid').textContent = '';
   found = results; selected.clear(); originals.clear(); cached = 0; info.clear(); opened.clear(); kind = 'all'; analysed = false;
-  const names = [...new Set(results.map(r => r.album).filter(Boolean))].sort(), wanted = $('album').value;
+  const names = [...new Set(results.map(r => r.album).filter(Boolean))].sort(), wanted = chosen.album;
   album = names.includes(wanted) ? wanted : '';
   fillAlbums($('albumResult'), names, album); $('albumResult').hidden = names.length < 2;
   if (wanted && !album && results.length) $('rTitle').textContent += ' (ไม่พบในงานที่เลือก จึงแสดงทุกงาน)'; $('toolbar').hidden = $('tools').hidden = !results.length;
