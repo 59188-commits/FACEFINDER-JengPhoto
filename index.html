@@ -144,9 +144,10 @@ body{padding-bottom:env(safe-area-inset-bottom)}
       <button type="button" id="camBtn">อนุญาตให้ใช้กล้อง (ทำครั้งเดียว)</button>
       <p class="hint" id="camHint">เมื่อมีหน้าต่างถามสิทธิ์กล้อง ให้เลือก "อนุญาต" ระบบจะจำไว้ ครั้งต่อไปไม่ต้องถามอีก</p>
     </div>
+    <div class="chosen" id="deepBanner" hidden><span id="deepName"></span></div>
     <form id="fLogin">
       <label class="check"><input type="checkbox" required><span>ฉันยินยอมให้ใช้ข้อมูลใบหน้าของฉันเพื่อค้นหารูปในครั้งนี้ และจะค้นหาเฉพาะใบหน้าของตัวเอง ภาพเซลฟี่ไม่ถูกบันทึก</span></label>
-      <button>เริ่มค้นหา</button>
+      <button id="loginGo">เริ่มค้นหา</button>
     </form>
     <div class="msg" id="mLogin" role="status"></div>
     <div id="install" hidden>
@@ -429,7 +430,17 @@ window.addEventListener('load', () => { (window.requestIdleCallback || setTimeou
 /* ผู้ใช้ทั่วไป */
 /* ขั้นเลือกงาน (ก่อนสแกนหน้า): งานที่มีรหัสต้องใส่รหัสถูกก่อนจึงสแกนและค้นหาได้ */
 let chosen = { album: '', code: '' }, albumInfo = null;
-let deepAlbum = ''; try { deepAlbum = (new URLSearchParams(location.search).get('album') || '').slice(0, 120); } catch (e) {}
+let deepAlbum = '';
+try {
+  deepAlbum = new URLSearchParams(location.search).get('album') || '';
+  if (/%[0-9A-Fa-f]{2}/.test(deepAlbum)) { try { deepAlbum = decodeURIComponent(deepAlbum); } catch (e) {} }   // บางแอปเข้ารหัสลิงก์ซ้ำสองชั้น
+  deepAlbum = deepAlbum.trim().slice(0, 200);
+} catch (e) {}
+if (deepAlbum) {                                                  // เปิดจาก QR/ลิงก์ของงาน บอกให้ชัดว่าจะเข้างานไหน
+  $('deepBanner').hidden = false; $('deepName').textContent = 'งานที่เปิดจากลิงก์: ' + deepAlbum; $('loginGo').textContent = 'เริ่มค้นหาในงานนี้';
+}
+const sameName = (a, b) => String(a).normalize('NFC').trim().toLowerCase() === String(b).normalize('NFC').trim().toLowerCase();
+const findName = (list, name) => (list || []).find(n => n === name) || (list || []).find(n => sameName(n, name)) || '';
 const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 const ARROW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 async function startFlow() {
@@ -441,12 +452,14 @@ async function startFlow() {
   if (o && !o.open) { $('pickList').hidden = true; return say('mPick', 'ตอนนี้ปิดการค้นหารูปชั่วคราว', true); }
   const names = o ? o.albums : [], locked = o ? (o.locked || []) : [], closed = o ? (o.closed || []) : [];
   const want = deepAlbum; deepAlbum = '';              // ลิงก์/QR ของงาน ใช้ครั้งเดียวต่อการเปิดหน้า
-  if (want && closed.includes(want)) { say('mPick', 'งาน ' + want + ' ปิดการค้นหาแล้ว (หมดอายุ) ติดต่อช่างภาพเพื่อขอเปิดใหม่', true); }
-  else if (want && names.includes(want)) {
-    if (locked.includes(want)) { buildPick(names, locked); return askCode(want); }
-    chosen = { album: want, code: '' }; return openScan();
+  const wClosed = want ? findName(closed, want) : '', wLive = want ? findName(names, want) : '';
+  if (want && wClosed) { say('mPick', 'งาน ' + want + ' ปิดการค้นหาแล้ว (หมดอายุ) ติดต่อช่างภาพเพื่อขอเปิดใหม่', true); }
+  else if (want && wLive) {                            // ใช้ชื่อตามที่เซิร์ฟเวอร์ส่งมา เพื่อให้ตรงกับตอนค้นหา
+    if (locked.includes(wLive)) { buildPick(names, locked); return askCode(wLive); }
+    chosen = { album: wLive, code: '' }; return openScan();
   }
-  if (names.length < 2 && !locked.length && !(want && closed.includes(want))) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
+  else if (want) say('mPick', 'ไม่พบงาน ' + want + ' ในรายการ กรุณาเลือกงานเอง', true);
+  if (names.length < 2 && !locked.length && !want) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
   buildPick(names, locked);
 }
 function buildPick(names, locked) {
