@@ -1,9 +1,10 @@
 name: Jeng Photo auto index
 
+# ประมวลดัชนีใบหน้าบนคลาวด์ ทำงานเองแม้ปิดหน้าเว็บและปิดเครื่อง
 on:
   schedule:
-    - cron: '7,37 * * * *'   # ทุก 30 นาที
-  workflow_dispatch:          # กดรันเองได้
+    - cron: '7,37 * * * *'   # ตรวจทุก 30 นาที ถ้าไม่มีรูปใหม่จะจบภายในไม่กี่วินาที
+  workflow_dispatch:          # กด Run workflow เพื่อเริ่มทันที
 
 permissions: {}
 
@@ -13,11 +14,11 @@ concurrency:
 jobs:
   index:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 340
     env:
-      SITE_URL: https://facefinder-jengphoto.59188.workers.dev/
       API_URL: https://script.google.com/macros/s/AKfycbxUyMt-dX0IPD568AuJlGhs9gX2cnrBT2vRVMhmJ9fyVw-7GpCp3DTt8ThfDY4Q0Ohv/exec
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      MAX_MINUTES: 320
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -46,36 +47,150 @@ jobs:
           EOF
           node check.mjs
 
-      - name: Install browser
+      - name: Install indexer
         if: steps.check.outputs.pending != '0'
         run: |
-          npm install --no-save --silent playwright@1
-          npx playwright install --with-deps chromium
-
-      - name: Process photos
-        if: steps.check.outputs.pending != '0'
-        run: |
-          cat > robot.mjs <<'EOF'
-          import { chromium } from 'playwright';
-          const browser = await chromium.launch({
-            args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
-          });
-          const page = await browser.newPage();
-          page.setDefaultTimeout(55 * 60 * 1000);
-          await page.goto(process.env.SITE_URL);
-          await page.click('#nav');
-          await page.fill('#pass', process.env.ADMIN_PASSWORD);
-          await page.click('#fAdmin button');
-          // รอจนจบรอบแรก หรือเกิดข้อผิดพลาด
-          await page.waitForFunction(() => {
-            const m = document.getElementById('mAdmin');
-            return m.textContent.startsWith('ตรวจล่าสุด') || m.classList.contains('err');
-          }, null, { polling: 1000 });
-          const message = await page.textContent('#mAdmin');
-          const finished = message.startsWith('ตรวจล่าสุด');
-          const left = Number(await page.textContent('#sPend'));
-          console.log(message);
-          await browser.close();
-          if (!finished || left > 0) process.exit(1);
+          mkdir idx
+          cat > idx/package.json <<'EOF'
+          { "name": "jengphoto-indexer", "private": true, "type": "module",
+            "dependencies": { "@vladmandic/face-api": "1.7.15", "@tensorflow/tfjs": "4.22.0", "@tensorflow/tfjs-backend-wasm": "4.22.0", "sharp": "0.33.5" } }
           EOF
-          node robot.mjs
+          cat > idx/worker.mjs <<'EOF'
+          import { parentPort } from 'node:worker_threads';
+          import { createRequire } from 'node:module';
+          import path from 'node:path';
+          import sharp from 'sharp';
+          const require = createRequire(import.meta.url);
+          const tf = require('@tensorflow/tfjs');
+          const wasm = require('@tensorflow/tfjs-backend-wasm');
+          wasm.setWasmPaths(path.dirname(require.resolve('@tensorflow/tfjs-backend-wasm/package.json')) + '/dist/');
+          await tf.setBackend('wasm');
+          await tf.ready();
+          const faceapi = require('@vladmandic/face-api/dist/face-api.node-wasm.js');
+          const models = path.join(path.dirname(require.resolve('@vladmandic/face-api/package.json')), 'model');
+          await faceapi.nets.ssdMobilenetv1.loadFromDisk(models);
+          await faceapi.nets.faceLandmark68Net.loadFromDisk(models);
+          await faceapi.nets.faceRecognitionNet.loadFromDisk(models);
+          parentPort.postMessage({ ready: true });
+
+          /* ทำเหมือนหน้าเว็บ: หมุนตาม EXIF, ย่อให้ด้านยาวไม่เกิน 1600, หาใบหน้าด้วย SSD ความมั่นใจ 0.45 */
+          parentPort.on('message', async ({ job, data }) => {
+            try {
+              const img = sharp(Buffer.from(data)).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).removeAlpha();
+              const { data: px, info } = await img.raw().toBuffer({ resolveWithObject: true });
+              const input = tf.tensor3d(new Uint8Array(px), [info.height, info.width, 3], 'int32');
+              let found;
+              try {
+                found = await faceapi.detectAllFaces(input, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 100 })).withFaceLandmarks().withFaceDescriptors();
+              } finally { input.dispose(); }
+              parentPort.postMessage({ job, faces: found.map(f => Array.from(f.descriptor, x => +x.toFixed(5))) });
+            } catch (e) { parentPort.postMessage({ job, error: String(e && e.message || e) }); }
+          });
+          EOF
+          cat > idx/indexer.mjs <<'EOF'
+          import { Worker } from 'node:worker_threads';
+          import os from 'node:os';
+
+          const { API_URL, ADMIN_PASSWORD } = process.env;
+          if (!API_URL || !ADMIN_PASSWORD) throw new Error('ต้องตั้ง API_URL และ secret ADMIN_PASSWORD');
+          const WORKERS = Math.max(1, Math.min(Number(process.env.WORKERS) || os.cpus().length, 4));
+          const FETCHERS = 8, BATCH = 20, MAX_FAILS = 3, DEADLINE = Date.now() + (Number(process.env.MAX_MINUTES) || 300) * 60000;
+
+          async function api(action, data = {}) {
+            for (let i = 0; ; i++) {
+              try {
+                const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, password: ADMIN_PASSWORD, ...data }) });
+                const out = await res.json();
+                if (!out.ok) throw Object.assign(new Error(out.error), { fatal: /รหัส|คำสั่ง/.test(out.error) });
+                return out;
+              } catch (e) {
+                if (e.fatal || i >= 3) throw e;
+                await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+              }
+            }
+          }
+
+          const pool = [];
+          await Promise.all(Array.from({ length: WORKERS }, () => new Promise((ok, no) => {
+            const w = new Worker(new URL('./worker.mjs', import.meta.url));
+            w.pending = new Map(); w.busy = 0;
+            w.on('message', m => {
+              if (m.ready) { pool.push(w); return ok(); }
+              const p = w.pending.get(m.job); w.pending.delete(m.job); w.busy--;
+              m.error ? p.no(new Error(m.error)) : p.ok(m.faces);
+            });
+            w.on('error', no);
+          })));
+          console.log('เริ่มทำงาน ใช้ ' + pool.length + ' ตัวประมวลผล');
+          let seq = 0;
+          const analyse = buf => new Promise((ok, no) => {
+            const w = pool.reduce((a, b) => (b.busy < a.busy ? b : a));
+            const job = ++seq; w.busy++; w.pending.set(job, { ok, no });
+            w.postMessage({ job, data: buf });
+          });
+
+          const failures = new Map();
+          let totalDone = 0, totalFailed = 0;
+          const began = Date.now();
+
+          async function round() {
+            const { pending } = await api('adminList');
+            const list = pending.filter(f => (failures.get(f.id + ':' + f.version) || 0) < MAX_FAILS);
+            if (!list.length) return 0;
+            console.log('รอประมวลผล ' + list.length + ' รูป');
+            const queue = list.slice(), results = [];
+            let flushing = Promise.resolve(), done = 0;
+            const flush = () => {
+              if (!results.length) return;
+              const items = results.splice(0, BATCH);
+              flushing = flushing.then(async () => {
+                try { await api('adminSaveBatch', { items }); }
+                catch (e) {
+                  if (!/คำสั่งไม่ถูกต้อง/.test(e.message)) throw e;  // Code.gs เก่า: บันทึกทีละไฟล์
+                  for (const it of items) await api('adminSave', { id: it.id, name: it.name, version: it.version, descriptors: it.descriptors });
+                }
+              });
+            };
+            const fetcher = async () => {
+              while (queue.length && Date.now() < DEADLINE) {
+                const f = queue.shift(), key = f.id + ':' + f.version;
+                try {
+                  const src = await api('adminSource', { id: f.id });
+                  const faces = await analyse(Buffer.from(src.data, 'base64'));
+                  results.push({ id: f.id, name: f.name, version: f.version, descriptors: faces });
+                  if (results.length >= BATCH) flush();
+                  totalDone++;
+                } catch (e) {
+                  if (e.fatal) throw e;
+                  failures.set(key, (failures.get(key) || 0) + 1); totalFailed++;
+                  console.warn('ข้าม ' + f.name + ': ' + e.message);
+                }
+                if (++done % 25 === 0) {
+                  const per = (Date.now() - began) / Math.max(1, totalDone + totalFailed);
+                  console.log('แล้ว ' + done + '/' + list.length + ' เหลือประมาณ ' + Math.ceil(per * (list.length - done) / 60000) + ' นาที');
+                }
+              }
+            };
+            await Promise.all(Array.from({ length: FETCHERS }, fetcher));
+            flush(); await flushing;
+            return list.length;
+          }
+
+          try {
+            await api('adminPrune');
+            while (Date.now() < DEADLINE && await round()) { /* วนจนไม่เหลือรูปใหม่ */ }
+            for (let i = 0; i < 30; i++) {                       // เติมวันเวลาถ่ายของรูปไว้ในชีต ให้หน้าค้นหาเรียงตามเวลาได้เร็ว
+              const { left } = await api('adminFillTimes').catch(() => ({ left: 0 }));
+              if (!left) break;
+            }
+            const { pending } = await api('adminList');
+            console.log('เสร็จ สำเร็จ ' + totalDone + ' รูป ล้มเหลว ' + totalFailed + ' รูป ใช้เวลา ' + Math.round((Date.now() - began) / 1000) + ' วินาที คงเหลือ ' + pending.length);
+          } finally {
+            await Promise.all(pool.map(w => w.terminate()));
+          }
+          EOF
+          cd idx && npm install --no-audit --no-fund --silent
+
+      - name: Index photos
+        if: steps.check.outputs.pending != '0'
+        run: node idx/indexer.mjs
