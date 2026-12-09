@@ -1,8 +1,9 @@
 /* Jeng Photo service worker: เก็บหน้าเว็บและโมเดลไว้ในเครื่อง เปิดครั้งต่อไปเร็วขึ้น ข้อมูลรูปและการค้นหาไม่ผ่านแคช */
-const VERSION = 'jp-v2', SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
+const VERSION = 'jp-v3', SHELL = ['/'];
 const CDN = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+/* เก็บแคชหน้าแรกแบบไม่บังคับ ถ้าไฟล์ไหนหาย ตัวติดตั้งก็ยังทำงานต่อ */
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).catch(() => {}).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });

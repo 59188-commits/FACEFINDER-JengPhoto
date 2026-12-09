@@ -272,7 +272,12 @@ body{padding-bottom:env(safe-area-inset-bottom)}
           <label for="lAlbum">รหัสรายงาน</label>
           <select id="lAlbum"></select>
           <input type="text" id="lAlbumPw" placeholder="รหัสสำหรับงานนี้ (4 ตัวขึ้นไป)" autocomplete="off">
+          <label for="lDays">ปิดงานอัตโนมัติหลัง (วัน)</label>
+          <input type="number" id="lDays" min="0" max="3650" inputmode="numeric" placeholder="เช่น 30 (เว้นว่างไว้ = คงค่าเดิม, 0 = ไม่หมดอายุ)">
+          <p class="hint" style="margin:0" id="lExp"></p>
           <div class="row"><button type="button" id="lAlbumSet">ตั้งรหัสงาน</button><button type="button" class="ghost" id="lAlbumDel">เอารหัสออก</button></div>
+          <button type="button" class="ghost" id="lAlbumExp" style="margin-top:8px">เปลี่ยนวันหมดอายุอย่างเดียว (ไม่เปลี่ยนรหัส)</button>
+          <p class="hint" style="margin:10px 0 0">เมื่อหมดอายุ ลูกค้าจะค้นหารูปของงานนั้นไม่ได้ และงานจะหายจากรายการเลือกงาน ต่ออายุหรือเอารหัสออกได้ทุกเมื่อ</p>
           <label for="lFile">รหัสรายไฟล์</label>
           <input type="text" id="lFile" placeholder="ชื่อไฟล์ เช่น IMG_0001.jpg หรือลิงก์ไฟล์ Drive" autocomplete="off" spellcheck="false">
           <input type="text" id="lFilePw" placeholder="รหัสสำหรับไฟล์นี้ (4 ตัวขึ้นไป)" autocomplete="off">
@@ -282,11 +287,14 @@ body{padding-bottom:env(safe-area-inset-bottom)}
           <div class="msg" id="mLocks" role="status"></div>
         </section>
         <section data-pane="qr">
+          <label for="qrAlbum">QR สำหรับ</label>
+          <select id="qrAlbum"></select>
+          <p class="hint" style="margin:0" id="qrNote"></p>
           <div id="qrOut" hidden>
             <img id="qrImg" alt="QR เข้างาน" style="display:block;width:100%;max-width:320px;margin:0 auto;border-radius:12px">
             <div class="row"><button type="button" id="qrSave">บันทึกรูป QR</button><button type="button" class="ghost" id="qrCopy">คัดลอกลิงก์</button></div>
           </div>
-          <button type="button" class="ghost" id="makeQr" style="margin-top:12px">สร้าง QR ใหม่</button>
+          <button type="button" class="ghost" id="makeQr" style="margin-top:12px">สร้าง QR</button>
         </section>
       </div>
     </div>
@@ -421,6 +429,7 @@ window.addEventListener('load', () => { (window.requestIdleCallback || setTimeou
 /* ผู้ใช้ทั่วไป */
 /* ขั้นเลือกงาน (ก่อนสแกนหน้า): งานที่มีรหัสต้องใส่รหัสถูกก่อนจึงสแกนและค้นหาได้ */
 let chosen = { album: '', code: '' }, albumInfo = null;
+let deepAlbum = ''; try { deepAlbum = (new URLSearchParams(location.search).get('album') || '').slice(0, 120); } catch (e) {}
 const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 const ARROW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 async function startFlow() {
@@ -430,8 +439,17 @@ async function startFlow() {
   try { o = await api('info', {}); } catch (e) {}
   albumInfo = o; $('pickLoad').hidden = true;
   if (o && !o.open) { $('pickList').hidden = true; return say('mPick', 'ตอนนี้ปิดการค้นหารูปชั่วคราว', true); }
-  const names = o ? o.albums : [], locked = o ? (o.locked || []) : [];
-  if (names.length < 2 && !locked.length) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
+  const names = o ? o.albums : [], locked = o ? (o.locked || []) : [], closed = o ? (o.closed || []) : [];
+  const want = deepAlbum; deepAlbum = '';              // ลิงก์/QR ของงาน ใช้ครั้งเดียวต่อการเปิดหน้า
+  if (want && closed.includes(want)) { say('mPick', 'งาน ' + want + ' ปิดการค้นหาแล้ว (หมดอายุ) ติดต่อช่างภาพเพื่อขอเปิดใหม่', true); }
+  else if (want && names.includes(want)) {
+    if (locked.includes(want)) { buildPick(names, locked); return askCode(want); }
+    chosen = { album: want, code: '' }; return openScan();
+  }
+  if (names.length < 2 && !locked.length && !(want && closed.includes(want))) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
+  buildPick(names, locked);
+}
+function buildPick(names, locked) {
   const list = $('pickList'); list.textContent = '';
   const add = (title, sub, icon, fn) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'pick';
@@ -978,16 +996,29 @@ $('makeQr').onclick = () => {
   try {
     if (location.protocol !== 'https:') throw new Error('ต้องเปิดจากเว็บที่ติดตั้งแล้ว (https) จึงสร้าง QR ได้');
     if (!window.qrcode) throw new Error('โหลดตัวสร้าง QR ไม่สำเร็จ');
-    qrLink = location.origin + location.pathname;
+    qrLink = location.origin + location.pathname + ($('qrAlbum').value ? '?album=' + encodeURIComponent($('qrAlbum').value) : '');
     const q = qrcode(0, 'M'); q.addData(qrLink); q.make();
     const n = q.getModuleCount(), k = 12, c = document.createElement('canvas');
     c.width = c.height = (n + 8) * k;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (q.isDark(r, col)) x.fillRect((col + 4) * k, (r + 4) * k, k, k);
-    $('qrImg').src = c.toDataURL('image/png'); $('qrOut').hidden = false; say('mAdmin', 'สแกน QR นี้เพื่อเปิดเว็บ');
+    $('qrImg').src = c.toDataURL('image/png'); $('qrOut').hidden = false; $('qrNote').textContent = qrLink; say('mAdmin', $('qrAlbum').value ? 'ลูกค้าสแกน QR นี้แล้วเข้างาน ' + $('qrAlbum').value + ' ทันที' : 'สแกน QR นี้เพื่อเปิดเว็บ');
   } catch (err) { say('mAdmin', err.message, true); }
 };
-$('qrSave').onclick = () => { const a = document.createElement('a'); a.href = $('qrImg').src; a.download = 'JengPhoto QR.png'; a.click(); };
+$('qrAlbum').onchange = () => $('makeQr').onclick();
+let qrFilled = false;
+async function fillQrAlbums() {
+  if (qrFilled) return;
+  const keep = $('qrAlbum').value;
+  $('qrAlbum').textContent = '';
+  const all = document.createElement('option'); all.value = ''; all.textContent = 'หน้าแรก (ลูกค้าเลือกงานเอง)'; $('qrAlbum').append(all);
+  try {
+    const o = await api('adminLocks', { password });
+    o.albums.forEach(a => { const op = document.createElement('option'); op.value = a.name; op.textContent = 'งาน: ' + a.name + (a.locked ? ' (มีรหัส)' : ''); $('qrAlbum').append(op); });
+    qrFilled = true; $('qrAlbum').value = keep;
+  } catch (e) {}
+}
+$('qrSave').onclick = () => { const a = document.createElement('a'); a.href = $('qrImg').src; a.download = 'JengPhoto QR' + ($('qrAlbum').value ? ' ' + $('qrAlbum').value.replace(/[^\p{L}\p{N} ._-]/gu, '') : '') + '.png'; a.click(); };
 $('qrCopy').onclick = async () => {
   try { await navigator.clipboard.writeText(qrLink); say('mAdmin', 'คัดลอกลิงก์แล้ว'); }
   catch (e) { prompt('คัดลอกลิงก์นี้', qrLink); }
@@ -1051,7 +1082,7 @@ function openPane(name) {
   $('fSet').hidden = !SAVE_PANES.includes(name);
   if (name === 'stats') loadStats();
   if (name === 'locks') loadLocks();
-  if (name === 'qr') $('makeQr').onclick();
+  if (name === 'qr') { fillQrAlbums().then(() => $('makeQr').onclick()); }
   window.scrollTo(0, 0);
 }
 $('menu').onclick = e => { const b = e.target.closest('[data-open]'); if (b) openPane(b.dataset.open); };
@@ -1159,17 +1190,25 @@ $('fAdmin').onsubmit = async e => {
 };
 
 /* รหัสรูปของลูกค้า */
+let lockInfo = {};
+const thDate = ms => new Date(ms).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+function showExp() {
+  const a = lockInfo[$('lAlbum').value];
+  $('lExp').textContent = !a || !a.locked ? '' : (a.expires ? (a.expired ? 'หมดอายุแล้วเมื่อ ' : 'หมดอายุ ') + thDate(a.expires) : 'ไม่มีวันหมดอายุ');
+}
+$('lAlbum').onchange = showExp;
 async function loadLocks() {
   say('mLocks', 'กำลังอ่านรายการ');
   try {
     const o = await api('adminLocks', { password });
     $('lAlbum').textContent = '';
-    o.albums.forEach(a => { const op = document.createElement('option'); op.value = a.name; op.textContent = a.name + (a.locked ? '  (ตั้งรหัสแล้ว)' : ''); $('lAlbum').append(op); });
+    lockInfo = {}; o.albums.forEach(a => { lockInfo[a.name] = a; const op = document.createElement('option'); op.value = a.name; op.textContent = a.name + (a.locked ? (a.expired ? '  (หมดอายุแล้ว)' : '  (ตั้งรหัสแล้ว)') : ''); $('lAlbum').append(op); });
+    showExp(); qrFilled = false;
     if (!o.albums.length) { const op = document.createElement('option'); op.textContent = 'ยังไม่มีงาน'; op.value = ''; $('lAlbum').append(op); }
     $('lFiles').textContent = '';
     o.files.forEach(f => {
       const row = document.createElement('div'), nm = document.createElement('span'), b = document.createElement('button');
-      row.className = 'lockrow'; nm.textContent = f.name; b.type = 'button'; b.className = 'ghost'; b.textContent = 'เอารหัสออก';
+      row.className = 'lockrow'; nm.textContent = f.name + (f.expires ? (f.expired ? '  (หมดอายุแล้ว)' : '  (หมดอายุ ' + thDate(f.expires) + ')') : ''); b.type = 'button'; b.className = 'ghost'; b.textContent = 'เอารหัสออก';
       b.onclick = () => setLock('file', f.id, '');
       row.append(nm, b); $('lFiles').append(row);
     });
@@ -1178,17 +1217,22 @@ async function loadLocks() {
     say('mLocks', '');
   } catch (e) { say('mLocks', e.message.includes('คำสั่งไม่ถูกต้อง') ? 'ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน' : e.message, true); }
 }
-async function setLock(type, target, pw) {
+async function setLock(type, target, pw, opt) {
+  opt = opt || {};
   say('mLocks', 'กำลังบันทึก');
   try {
-    const o = await api('adminSetLock', { password, type, target, lockPassword: pw });
+    const body = { password, type, target, lockPassword: pw };
+    if (type === 'album' && $('lDays').value !== '') body.days = Number($('lDays').value);
+    if (opt.expireOnly) { body.expireOnly = true; if ($('lDays').value === '') throw new Error('ใส่จำนวนวันก่อน (0 = ไม่หมดอายุ)'); }
+    const o = await api('adminSetLock', body);
     await loadLocks();
-    say('mLocks', o.removed ? 'เอารหัสออกแล้ว' : 'ตั้งรหัสแล้ว ' + o.changed + ' รายการ');
-    if (type === 'file') { $('lFile').value = ''; $('lFilePw').value = ''; } else $('lAlbumPw').value = '';
+    say('mLocks', o.expireOnly ? 'เปลี่ยนวันหมดอายุแล้ว' : o.removed ? 'เอารหัสออกแล้ว' : 'ตั้งรหัสแล้ว ' + o.changed + ' รายการ');
+    if (type === 'file') { $('lFile').value = ''; $('lFilePw').value = ''; } else { $('lAlbumPw').value = ''; $('lDays').value = ''; }
   } catch (e) { say('mLocks', e.message, true); }
 }
 $('lAlbumSet').onclick = () => setLock('album', $('lAlbum').value, $('lAlbumPw').value);
 $('lAlbumDel').onclick = () => setLock('album', $('lAlbum').value, '');
+$('lAlbumExp').onclick = () => setLock('album', $('lAlbum').value, '', { expireOnly: true });
 $('lFileSet').onclick = () => setLock('file', $('lFile').value, $('lFilePw').value);
 $('lFileDel').onclick = () => setLock('file', $('lFile').value, '');
 
