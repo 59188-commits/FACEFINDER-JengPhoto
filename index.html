@@ -128,7 +128,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .pick svg{flex:none;width:22px;height:22px;color:var(--gold)}
 .pick:active{border-color:var(--gold)}
 .chosen{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:14px;font-size:14px}
-.chosen span{min-width:0;overflow-wrap:anywhere}.chosen button{width:auto;padding:7px 14px;font-size:14px}
+.chosen span{min-width:0;overflow-wrap:anywhere}.chosen .acts{display:flex;gap:8px;flex:none}.chosen button{width:auto;padding:7px 14px;font-size:14px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -175,7 +175,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 
 <section id="vScan" hidden>
   <div class="card">
-    <div class="chosen" id="chosen" hidden><span id="chosenName"></span><button type="button" class="ghost" id="changeAlbum">เปลี่ยนงาน</button></div>
+    <div class="chosen" id="chosen" hidden><span id="chosenName"></span><span class="acts"><button type="button" class="ghost" id="scanBack" hidden>ดูรูปทั้งหมด</button><button type="button" class="ghost" id="changeAlbum">เปลี่ยนงาน</button></span></div>
     <div class="scanbox" id="scanbox">
       <svg viewBox="0 0 200 200" aria-hidden="true"><g id="ticks"></g></svg>
       <div class="disc"><video id="video" playsinline muted autoplay></video></div>
@@ -190,8 +190,10 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 
 <section id="vResult" hidden>
   <h1 id="rTitle"></h1>
-  <p class="sub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
-  <div class="row" style="max-width:480px"><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
+  <p class="sub" id="rSub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
+  <button id="goScan" hidden style="max-width:480px;margin:0 0 12px">ค้นหารูปของฉันด้วยการสแกนหน้า</button>
+  <p class="hint" id="relaxNote" hidden>ไม่พบรูปที่ตรงมาก จึงแสดงรูปที่ใบหน้าคล้ายคุณ อาจมีรูปของคนอื่นปนอยู่ ลองสแกนใหม่ในที่สว่างและมองตรงเพื่อให้แม่นขึ้น</p>
+  <div class="row" style="max-width:480px"><button class="ghost" id="backBrowse" hidden>ดูรูปทั้งหมดของงาน</button><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
   <div id="tools">
     <select id="albumResult" aria-label="เลือกงาน" style="max-width:480px;margin:14px 0 0" hidden></select>
     <div class="chips" id="kinds" role="group" aria-label="กรองตามจำนวนคน"></div>
@@ -199,6 +201,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
     <p class="hint" id="shown" style="margin:8px 0 0"></p>
   </div>
   <div class="grid" id="grid"></div>
+  <button class="ghost" id="moreBtn" hidden style="max-width:480px;margin:14px 0 0">โหลดรูปเพิ่ม</button>
   <div class="toolbar" id="toolbar">
     <div class="row"><button class="ghost" id="pickMode">เลือกรูป</button><button id="saveAll">บันทึกทั้งหมด</button></div>
     <div class="row" id="pickRow" hidden><button class="ghost" id="selAll">เลือกทั้งหมด</button><button id="saveSel" disabled>บันทึกที่เลือก</button></div>
@@ -239,6 +242,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
         <form id="fSet" novalidate>
           <section data-pane="search">
             <label class="check"><input type="checkbox" id="cOpen"><span>เปิดให้ผู้ใช้ค้นหารูป</span></label>
+            <label class="check"><input type="checkbox" id="cBrowse"><span>ให้ลูกค้าดูรูปทั้งหมดของงานก่อนสแกนหน้า (ปิดไว้ถ้าไม่ต้องการให้ลูกค้าเห็นรูปของคนอื่น)</span></label>
             <label for="cThr">ความเข้มงวดในการจับคู่ใบหน้า <b id="cThrVal"></b></label>
             <input type="range" id="cThr" min="0.35" max="0.65" step="0.01">
             <p class="hint">ค่าน้อย: รูปคนอื่นปนน้อยลง ค่ามาก: เจอรูปตัวเองมากขึ้น</p>
@@ -377,6 +381,48 @@ async function detect(source, minConfidence) {
   return run(source, new faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 100 }));
 }
 /* ขนาด 224 ใช้ทั้งตอนตรวจใบหน้าสดและตอนอ่านใบหน้า ทำให้ GPU คอมไพล์ชุดคำสั่งแค่ชุดเดียว (ไม่สะดุดตอนสแกน) */
+/* ทำดัชนี: หาใบหน้าทั้งภาพ แล้วหาซ้ำทีละช่องที่ซ้อนกัน (2x2 ถ้าเป็นรูปหมู่เพิ่ม 3x3) เพื่อให้เจอใบหน้าเล็กไกลๆ แล้วตัดใบหน้าที่ซ้ำและเล็กเกินไป ทำเหมือนตัวประมวลบนคลาวด์ */
+const IDX_BASE = 2000, IDX_MIN_FACE = 24, IDX_CROWD = 2;
+function gridTiles(W, H, n) {
+  const tw = Math.ceil(W / (n - (n - 1) * .25)), th = Math.ceil(H / (n - (n - 1) * .25)), out = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) out.push({ x: Math.max(0, Math.min(W - tw, Math.round(c * tw * .75))), y: Math.max(0, Math.min(H - th, Math.round(r * th * .75))), w: Math.min(tw, W), h: Math.min(th, H) });
+  return out;
+}
+function boxOverlap(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return 0;
+  const i = w * h; return Math.max(i / (a.w * a.h + b.w * b.h - i), i / Math.min(a.w * a.h, b.w * b.h) * .8);
+}
+async function detectIndexing(img) {
+  await loadHeavy();
+  const base = toCanvas(img, img.naturalWidth, img.naturalHeight, IDX_BASE), W = base.width, H = base.height, all = [];
+  const pass = async (src, opts, tile) => {
+    const found = await faceapi.detectAllFaces(src, opts).withFaceLandmarks().withFaceDescriptors();
+    for (const f of found) {
+      const b = f.detection.box, m = Math.max(4, b.width * .06);
+      if (tile && ((tile.x > 0 && b.x < m) || (tile.y > 0 && b.y < m) || (tile.x + tile.w < W && b.x + b.width > tile.w - m) || (tile.y + tile.h < H && b.y + b.height > tile.h - m))) continue;
+      if (b.width < IDX_MIN_FACE) continue;
+      all.push({ score: f.detection.score, x: b.x + (tile ? tile.x : 0), y: b.y + (tile ? tile.y : 0), w: b.width, h: b.height, d: Array.from(f.descriptor, x => +x.toFixed(5)) });
+    }
+  };
+  await pass(base, new faceapi.SsdMobilenetv1Options({ minConfidence: .45, maxResults: 100 }), null);
+  if (Math.max(W, H) >= 1200) {
+    const tileOpt = new faceapi.SsdMobilenetv1Options({ minConfidence: .5, maxResults: 100 });
+    const sweep = async n => {
+      for (const t of gridTiles(W, H, n)) {
+        const c = document.createElement('canvas'); c.width = t.w; c.height = t.h;
+        c.getContext('2d').drawImage(base, t.x, t.y, t.w, t.h, 0, 0, t.w, t.h);
+        await pass(c, tileOpt, t);
+      }
+    };
+    await sweep(2);
+    if (all.length >= IDX_CROWD) await sweep(3);
+  }
+  all.sort((a, b) => b.score - a.score);
+  const kept = [];
+  for (const f of all) if (!kept.some(k => boxOverlap(k, f) > .35)) kept.push(f);
+  return kept;
+}
 const QUICK = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: .5 });
 async function detectSelfie(source) {
   await loadLight();
@@ -384,6 +430,64 @@ async function detectSelfie(source) {
   if (!found.length) found = await run(source, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: .4 }));
   return found.length ? found : detect(source, 0.6);
 }
+/* ----- อ่านใบหน้าเซลฟี่ให้แม่นที่สุด: วัดคุณภาพของแต่ละเฟรม (ตรง ชัด ลืมตา ใหญ่พอ) เลือกเฟรมที่ดี ตัดเฟรมแปลกปลอม แล้วรวมเป็นค่าเฉลี่ยอีกหนึ่งค่า ----- */
+const centre = pts => ({ x: pts.reduce((t, p) => t + p.x, 0) / pts.length, y: pts.reduce((t, p) => t + p.y, 0) / pts.length });
+function sharpness(c, b) {
+  const S = 64, t = document.createElement('canvas'); t.width = t.height = S;
+  const cx = t.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(c, Math.max(0, b.x), Math.max(0, b.y), Math.max(1, b.width), Math.max(1, b.height), 0, 0, S, S);
+  const px = cx.getImageData(0, 0, S, S).data, g = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) g[i] = .299 * px[i * 4] + .587 * px[i * 4 + 1] + .114 * px[i * 4 + 2];
+  let sum = 0, sq = 0, n = 0;
+  for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) {
+    const l = 4 * g[y * S + x] - g[y * S + x - 1] - g[y * S + x + 1] - g[(y - 1) * S + x] - g[(y + 1) * S + x]; sum += l; sq += l * l; n++;
+  }
+  return sq / n - (sum / n) * (sum / n);
+}
+function eyeOpen(p, o) {
+  const d = (a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y);
+  return (d(o + 1, o + 5) + d(o + 2, o + 4)) / (2 * d(o, o + 3) || 1);
+}
+function faceQuality(f, c) {
+  const b = f.detection.box, p = f.landmarks.positions, S = Math.min(c.width, c.height);
+  const dL = Math.hypot(p[30].x - p[0].x, p[30].y - p[0].y), dR = Math.hypot(p[30].x - p[16].x, p[30].y - p[16].y);
+  const eL = centre(p.slice(36, 42)), eR = centre(p.slice(42, 48));
+  return {
+    score: f.detection.score, size: b.width / S, yaw: Math.abs(dL - dR) / ((dL + dR) || 1),
+    roll: Math.abs(Math.atan2(eR.y - eL.y, eR.x - eL.x)) * 180 / Math.PI,
+    ear: Math.min(eyeOpen(p, 36), eyeOpen(p, 42)), sharp: sharpness(c, b)
+  };
+}
+async function readFace(c) {
+  await loadLight();
+  const tiny = o => new faceapi.TinyFaceDetectorOptions(o), all = o => faceapi.detectAllFaces(c, o).withFaceLandmarks().withFaceDescriptors();
+  let found = await all(QUICK());
+  if (!found.length) found = await all(tiny({ inputSize: 416, scoreThreshold: .4 }));
+  if (!found.length) { await loadHeavy(); found = await all(new faceapi.SsdMobilenetv1Options({ minConfidence: .6, maxResults: 10 })); }
+  if (!found.length) return null;
+  const f = found.sort((a, b) => b.detection.box.area - a.detection.box.area)[0];   // คนที่ใหญ่ที่สุดในภาพคือเจ้าของเซลฟี่
+  return { d: Array.from(f.descriptor, x => +x.toFixed(5)), q: faceQuality(f, c) };
+}
+const vdist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); };
+function rankOf(it, maxSharp) {
+  const q = it.q;
+  return q.score * Math.min(1, q.size / .35) * (1 - Math.min(q.yaw, .5)) * (q.ear > .17 ? 1 : .5) * (1 - Math.min(q.roll, 30) / 90) * (.4 + .6 * q.sharp / (maxSharp || 1));
+}
+function buildQueries(items) {
+  if (!items.length) return [];
+  const maxS = Math.max(...items.map(i => i.q.sharp)) || 1;
+  let top = items.slice().sort((a, b) => rankOf(b, maxS) - rankOf(a, maxS)).slice(0, 4);
+  const crisp = top.filter(i => i.q.sharp >= .35 * maxS);
+  if (crisp.length >= 2) top = crisp;                 // มีเฟรมชัดพอ ก็ไม่เอาเฟรมเบลอมาปน
+  let ref = top[0];                                   // ค่ากลางของเฟรมดีๆ (medoid) ใช้ตัดเฟรมที่คนละคนหรือภาพพังออก
+  if (top.length >= 3) ref = top.map(a => ({ a, s: top.reduce((t, b) => t + vdist(a.d, b.d), 0) })).sort((x, y) => x.s - y.s)[0].a;
+  const keep = top.filter(i => i === ref || vdist(i.d, ref.d) <= .5);
+  const out = keep.map(i => i.d);
+  if (keep.length >= 2) out.push(ref.d.map((_, k) => +(keep.reduce((t, i) => t + i.d[k], 0) / keep.length).toFixed(5)));   // แม่แบบเฉลี่ย
+  return out.slice(0, 5);
+}
+const poorFace = items => !items.some(i => i.q.yaw <= .3 && i.q.size >= .22 && i.q.score >= .5);
+let poorTries = 0;
 const timeout = (p, ms, msg) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(msg)), ms))]);
 
 function loadImage(src) {
@@ -430,6 +534,34 @@ window.addEventListener('load', () => { (window.requestIdleCallback || setTimeou
 /* ผู้ใช้ทั่วไป */
 /* ขั้นเลือกงาน (ก่อนสแกนหน้า): งานที่มีรหัสต้องใส่รหัสถูกก่อนจึงสแกนและค้นหาได้ */
 let chosen = { album: '', code: '' }, albumInfo = null;
+/* หน้าดูรูปทั้งหมดของงาน (ก่อนสแกนหน้า) */
+let browseMode = false, browseList = [], browseTotal = 0, browseMore = false;
+const thumbCache = new Map();
+const canBrowse = () => !!(albumInfo && albumInfo.browse === true && chosen.album);
+async function enterEvent() {
+  if (!canBrowse()) { browseMode = false; return openScan(); }   // ไม่ได้เลือกงานเดียว หรือปิดการดูรูปทั้งหมด ไปสแกนหน้าเลย
+  browseList = []; loadBrowse(0);
+}
+async function loadBrowse(offset) {
+  browseMode = true;
+  if (!offset) {
+    show('vResult'); session++; stopCam();
+    $('rTitle').textContent = 'กำลังโหลดรูปของงาน'; $('rSub').textContent = chosen.album; $('grid').textContent = ''; $('relaxNote').hidden = true;
+    $('toolbar').hidden = $('tools').hidden = true; $('goScan').hidden = true; $('moreBtn').hidden = true; $('backBrowse').hidden = true;
+  } else { $('moreBtn').disabled = true; $('moreBtn').textContent = 'กำลังโหลด'; }
+  try {
+    const o = await api('browse', { album: chosen.album, code: chosen.code, offset, limit: 60 });
+    browseList = offset ? browseList.concat(o.results.filter(r => !browseList.some(x => x.id === r.id))) : o.results;
+    browseTotal = o.total; browseMore = !!o.more; watermark = !!o.watermark;
+    render(browseList, false, { browse: true, keep: offset > 0 });
+  } catch (e) {
+    browseMode = false;
+    if (/รหัสของงาน|ผิดหลายครั้ง|หมดอายุ/.test(e.message)) { chosen.code = ''; startFlow(); setTimeout(() => say('mPick', e.message, true), 400); return; }
+    $('moreBtn').disabled = false; $('moreBtn').textContent = 'โหลดรูปเพิ่ม';
+    if (!offset) { openScan(); setTimeout(() => say('mScan', e.message, true), 400); }
+    else alert(e.message);
+  }
+}
 let deepAlbum = '';
 try {
   deepAlbum = new URLSearchParams(location.search).get('album') || '';
@@ -445,7 +577,7 @@ const LOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const ARROW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 async function startFlow() {
   show('vPick'); $('pickList').hidden = $('pickCode').hidden = true; $('pickLoad').hidden = false; say('mPick', '');
-  prepare().catch(() => {});                          // โหลดโมเดลไปพร้อมกับที่ผู้ใช้เลือกงาน
+  thumbCache.clear(); prepare().catch(() => {});   // โหลดโมเดลไปพร้อมกับที่ผู้ใช้เลือกงาน
   let o = null;
   try { o = await api('info', {}); } catch (e) {}
   albumInfo = o; $('pickLoad').hidden = true;
@@ -456,10 +588,10 @@ async function startFlow() {
   if (want && wClosed) { say('mPick', 'งาน ' + want + ' ปิดการค้นหาแล้ว (หมดอายุ) ติดต่อช่างภาพเพื่อขอเปิดใหม่', true); }
   else if (want && wLive) {                            // ใช้ชื่อตามที่เซิร์ฟเวอร์ส่งมา เพื่อให้ตรงกับตอนค้นหา
     if (locked.includes(wLive)) { buildPick(names, locked); return askCode(wLive); }
-    chosen = { album: wLive, code: '' }; return openScan();
+    chosen = { album: wLive, code: '' }; return enterEvent();
   }
   else if (want) say('mPick', 'ไม่พบงาน ' + want + ' ในรายการ กรุณาเลือกงานเอง', true);
-  if (names.length < 2 && !locked.length && !want) { chosen = { album: '', code: '' }; return openScan(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
+  if (names.length < 2 && !locked.length && !want) { chosen = { album: names[0] || '', code: '' }; return enterEvent(); }   // มีงานเดียวและไม่ล็อก ข้ามขั้นนี้
   buildPick(names, locked);
 }
 function buildPick(names, locked) {
@@ -468,10 +600,10 @@ function buildPick(names, locked) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'pick';
     b.innerHTML = '<span class="txt"><b></b><small></small></span>' + icon; b.querySelector('b').textContent = title; b.querySelector('small').textContent = sub; b.onclick = fn; list.append(b);
   };
-  if (names.length >= 2 && names.some(n => !locked.includes(n))) add('ทุกงาน', locked.length ? 'ค้นจากงานที่ไม่ต้องใช้รหัสทั้งหมด' : 'ค้นจากทุกงานพร้อมกัน', ARROW_ICON, () => { chosen = { album: '', code: '' }; openScan(); });
+  if (names.length >= 2 && names.some(n => !locked.includes(n))) add('ทุกงาน', locked.length ? 'ค้นจากงานที่ไม่ต้องใช้รหัสทั้งหมด' : 'ค้นจากทุกงานพร้อมกัน', ARROW_ICON, () => { chosen = { album: '', code: '' }; enterEvent(); });
   names.forEach(n => {
     const isLocked = locked.includes(n);
-    add(n, isLocked ? 'ต้องใช้รหัส' : 'แตะเพื่อเลือก', isLocked ? LOCK_ICON : ARROW_ICON, () => isLocked ? askCode(n) : (chosen = { album: n, code: '' }, openScan()));
+    add(n, isLocked ? 'ต้องใช้รหัส' : 'แตะเพื่อเลือก', isLocked ? LOCK_ICON : ARROW_ICON, () => isLocked ? askCode(n) : (chosen = { album: n, code: '' }, enterEvent()));
   });
   list.hidden = false;
 }
@@ -483,7 +615,7 @@ $('pickCode').onsubmit = async e => {
   e.preventDefault(); $('pickGo').disabled = true; say('mPick', 'กำลังตรวจรหัส');
   try {
     await api('albumOpen', { album: $('pickName').textContent, code: $('pickPass').value });
-    chosen = { album: $('pickName').textContent, code: $('pickPass').value }; $('pickPass').value = ''; openScan();
+    chosen = { album: $('pickName').textContent, code: $('pickPass').value }; $('pickPass').value = ''; enterEvent();
   } catch (err) { say('mPick', err.message, true); }
   $('pickGo').disabled = false;
 };
@@ -542,16 +674,18 @@ function startGuide() {
 }
 async function capture() {
   scanTok++; // หยุดลูปตรวจ
-  const v = $('video'), frames = [toCanvas(v, v.videoWidth, v.videoHeight, 640)];
-  await nap(100);
-  if (v.videoWidth) frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 640));
-  search(frames);
+  const auto = !!arguments[0], v = $('video'), frames = [];
+  for (let n = 0; n < 5; n++) {                       // ถ่าย 5 เฟรมในครึ่งวินาที แล้วเลือกเฟรมที่ชัดและตรงที่สุด
+    if (v.videoWidth) frames.push(toCanvas(v, v.videoWidth, v.videoHeight, 800));
+    if (n < 4) await nap(100);
+  }
+  search(frames, { gate: auto });
 }
 
 async function openScan() {
-  show('vScan'); stopCam(); const my = ++scanTok; ring(0);
+  show('vScan'); stopCam(); const my = ++scanTok; ring(0); poorTries = 0;
   const many = albumInfo && (albumInfo.albums.length >= 2 || (albumInfo.locked || []).length);
-  $('chosen').hidden = !many; $('chosenName').textContent = 'งาน: ' + (chosen.album || 'ทุกงาน'); $('shot').disabled = true;
+  $('chosen').hidden = !many && !canBrowse(); $('chosenName').textContent = 'งาน: ' + (chosen.album || 'ทุกงาน'); $('scanBack').hidden = !canBrowse(); $('shot').disabled = true;
   say('mScan', 'กำลังเปิดกล้อง');
   prepare().catch(() => {}); // โหลดโมเดลไปพร้อมกับขอกล้อง
   try {
@@ -572,26 +706,32 @@ async function openScan() {
   busy(false); $('shot').disabled = false; startGuide();
 }
 
-async function search(canvases) {
+async function search(canvases, opt = {}) {
   scanTok++; busy(true);
   $('shot').disabled = $('pick').disabled = true;
   try {
     say('mScan', 'กำลังอ่านใบหน้า');
     await timeout(prepare(), 60000, 'ระบบยังไม่พร้อม ลองใหม่อีกครั้ง');
-    const read = async c => { const f = await timeout(detectSelfie(c), 20000, 'อ่านใบหน้านานเกินไป ลองใหม่อีกครั้ง'); return f.length ? f.sort((a, b) => b.area - a.area)[0].d : null; };
-    const descriptors = [];
-    let out = null;
-    for (const c of canvases) {                    // ใช้ภาพแรกก่อนเพื่อความเร็ว ไม่เจอค่อยลองภาพถัดไป
-      const d = await read(c);
-      if (!d) continue;
-      descriptors.push(d);
-      say('mScan', 'กำลังค้นหารูปของคุณ');
-      out = await api('search', { descriptors, album: chosen.album, code: chosen.code });
-      if (out.results.length) break;
+    const items = []; let good = 0;
+    for (const c of canvases) {                    // อ่านหลายเฟรม แล้วหยุดเมื่อได้เฟรมดีครบ 3 เฟรม
+      const r = await timeout(readFace(c), 20000, 'อ่านใบหน้านานเกินไป ลองใหม่อีกครั้ง');
+      if (!r) continue;
+      items.push(r);
+      if (r.q.yaw < .22 && r.q.size >= .3 && r.q.score > .7 && ++good >= 3) break;
     }
-    if (!descriptors.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
+    if (!items.length) throw new Error('ไม่พบใบหน้า ลองใหม่ในที่สว่างและมองตรง');
+    if (opt.gate && poorTries < 2 && poorFace(items)) {      // สแกนอัตโนมัติแต่ใบหน้าเอียงหรือเล็กเกินไป ให้ลองใหม่ ไม่เอาไปค้นด้วยค่าที่ไม่แม่น
+      poorTries++; say('mScan', 'หันหน้าตรงเข้าหากล้องและเข้าใกล้อีกนิด แล้วลองอีกครั้ง', true);
+      busy(false); $('pick').disabled = false; $('shot').disabled = !stream;
+      if (!$('vScan').hidden && stream) setTimeout(startGuide, 1500);
+      return;
+    }
+    poorTries = 0;
+    const descriptors = buildQueries(items);
+    say('mScan', 'กำลังค้นหารูปของคุณ');
+    const out = await api('search', { descriptors, album: chosen.album, code: chosen.code });
     if (!$('vScan').hidden) {
-      watermark = !!out.watermark; busy(false); render(out.results);
+      watermark = !!out.watermark; busy(false); render(out.results, !!out.relaxed);
       api('counted', { found: out.results.length, albums: [...new Set(out.results.map(r => r.album).filter(Boolean))] }).catch(() => {});
     }
   } catch (e) {
@@ -782,11 +922,23 @@ function buildKinds() {
 $('tSimilar').onclick = () => { groupSimilar = !groupSimilar; $('tSimilar').setAttribute('aria-pressed', groupSimilar); opened.clear(); arrange(); };
 $('tBlur').onclick = () => { blurLast = !blurLast; $('tBlur').setAttribute('aria-pressed', blurLast); arrange(); };
 
-function render(results) {
+function render(results, relaxed, opt) {
+  opt = opt || {}; browseMode = !!opt.browse;
   results = results.slice().sort((a, b) => (b.time || 0) - (a.time || 0)); // ใหม่อยู่บน เก่าอยู่ล่าง
   const mine = ++session; show('vResult');
-  $('rTitle').textContent = results.length ? 'พบรูปของคุณ ' + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
+  if (browseMode) {
+    $('rTitle').textContent = results.length ? 'รูปทั้งหมดของงาน ' + chosen.album : 'งานนี้ยังไม่มีรูป';
+    $('rSub').textContent = results.length ? 'แสดง ' + results.length + (browseTotal > results.length ? ' จาก ' + browseTotal : '') + ' รูป แตะที่รูปเพื่อดูภาพเต็ม หรือกดปุ่มด้านล่างเพื่อสแกนหน้าและค้นหาเฉพาะรูปของคุณ' : 'ยังไม่มีรูปในงานนี้ กดปุ่มด้านล่างเพื่อสแกนหน้าและค้นหาเมื่อมีรูปแล้ว';
+  } else {
+    $('rTitle').textContent = results.length ? (relaxed ? 'พบรูปที่อาจเป็นคุณ ' : 'พบรูปของคุณ ') + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
+    $('rSub').textContent = 'แตะที่รูปเพื่อดูภาพเต็มและบันทึก';
+  }
+  $('goScan').hidden = !browseMode; $('backBrowse').hidden = browseMode || !canBrowse();
+  $('again').textContent = browseMode ? 'เปลี่ยนงาน' : 'สแกนใหม่';
+  $('moreBtn').hidden = !(browseMode && browseMore); $('moreBtn').disabled = false; $('moreBtn').textContent = 'โหลดรูปเพิ่ม';
+  $('relaxNote').hidden = !(relaxed && results.length) || browseMode;
   $('grid').textContent = '';
+  const keepSel = opt.keep ? new Set(selected) : null, wasPicking = picking;   // โหลดรูปเพิ่มแล้ว รักษารูปที่เลือกไว้
   found = results; selected.clear(); originals.clear(); cached = 0; info.clear(); opened.clear(); kind = 'all'; analysed = false;
   const names = [...new Set(results.map(r => r.album).filter(Boolean))].sort(), wanted = chosen.album;
   album = names.includes(wanted) ? wanted : '';
@@ -809,9 +961,10 @@ function render(results) {
     };
     const load = async () => {
       try {
-        const o = await api('image', { id: r.id, exp: r.exp, token: r.token });
+        let o = thumbCache.get(r.id);                   // รูปย่อที่เคยโหลดแล้วไม่ต้องโหลดซ้ำ (เช่นตอนกดโหลดรูปเพิ่ม หรือย้อนกลับมาหน้านี้)
+        if (!o) { o = await api('image', { id: r.id, exp: r.exp, token: r.token }); if (thumbCache.size < 400) thumbCache.set(r.id, o); }
         img.src = 'data:' + o.mime + ';base64,' + o.data;
-        tag.textContent = (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') + (r.time ? '\n' + when(r.time) : '') + (r.album ? '\n' + r.album : '');
+        tag.textContent = [r.score ? (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') : '', r.time ? when(r.time) : '', r.album && !(browseMode && chosen.album) ? r.album : ''].filter(Boolean).join('\n');
         preview = img.src;
         try { await img.decode(); Object.assign(item, analyse(img)); } catch (e) {}
         if (analysed && mine === session) arrange();
@@ -824,6 +977,7 @@ function render(results) {
   const thumbs = Array.from({ length: 4 }, async () => { while (queue.length && mine === session) await queue.shift()(); });
   // โหลดไฟล์ต้นฉบับของรูปแรกๆ รอไว้ล่วงหน้า ตอนกดบันทึกจะได้ไม่ต้องรอนาน
   buildKinds(); setPicking(false); arrange();
+  if (keepSel && wasPicking) { setPicking(true); keepSel.forEach(id => { if (info.has(id)) selected.add(id); }); paint(); }
   Promise.all(thumbs).then(async () => {
     if (mine !== session) return;
     analysed = true; arrange();
@@ -891,7 +1045,7 @@ function paint() {
 }
 function setPicking(on) {
   picking = on; if (!on) selected.clear();
-  $('grid').classList.toggle('picking', on); $('pickRow').hidden = !on; $('saveAll').hidden = on;
+  $('grid').classList.toggle('picking', on); $('pickRow').hidden = !on; $('saveAll').hidden = on || browseMode;   // ดูรูปทั้งหมดของงานอยู่ ไม่มีปุ่มบันทึกทั้งหมด ให้เลือกบันทึกเฉพาะรูปที่ต้องการ
   $('pickMode').textContent = on ? 'ยกเลิกการเลือก' : 'เลือกรูป'; paint();
 }
 $('pickMode').onclick = () => setPicking(!picking);
@@ -1000,7 +1154,11 @@ async function saveMany(list) {
 }
 
 $('close').onclick = () => $('view').close();
-$('again').onclick = openScan;
+$('again').onclick = () => browseMode ? startFlow() : openScan();
+$('goScan').onclick = () => openScan();
+$('backBrowse').onclick = () => enterEvent();
+$('moreBtn').onclick = () => loadBrowse(browseList.length);
+$('scanBack').onclick = () => enterEvent();
 $('out').onclick = () => location.reload();
 
 let qrLink = '';
@@ -1154,7 +1312,7 @@ async function cycle() {
         try {
           const o = await api('adminSource', { password, id: f.id });
           const i = await loadImage('data:' + o.mime + ';base64,' + o.data);
-          const faces = await oneAtATime(() => detect(toCanvas(i, i.naturalWidth, i.naturalHeight, 1600), 0.45));
+          const faces = await oneAtATime(() => detectIndexing(i));
           await api('adminSave', { password, id: f.id, name: f.name, version: f.version, descriptors: faces.map(x => x.d) });
         } catch (e) { failed++; failures[key(f)] = (failures[key(f)] || 0) + 1; console.warn(f.name, e); }
         $('prog').style.width = (++done / list.length * 100) + '%';
@@ -1284,7 +1442,7 @@ async function loadSettings() {
   try {
     const o = await api('adminGet', { password });
     if (!o.folders) throw new Error('ต้องอัปเดต Code.gs และ Deploy เวอร์ชันใหม่ก่อน');
-    $('cOpen').checked = o.open; $('cMark').checked = !!o.watermark; $('cFolder').value = o.folders.map(f => f.id).join('\n');
+    $('cOpen').checked = o.open; $('cBrowse').checked = o.browse !== false; $('cMark').checked = !!o.watermark; $('cFolder').value = o.folders.map(f => f.id).join('\n');
     $('cFolderName').textContent = 'ใช้งานอยู่ ' + o.folders.length + ' โฟลเดอร์\n' + o.folders.map((f, i) => (i + 1) + '. ' + f.name).join('\n');
     $('cFolderName').dataset.ids = o.folders.map(f => f.id).join(',');
     $('cThr').value = o.threshold; showThr(); $('cMax').value = o.maxResults;
@@ -1307,7 +1465,7 @@ $('fSet').onsubmit = async e => {
   if (gone.length && !confirm('มีโฟลเดอร์ถูกเอาออก ' + gone.length + ' รายการ รูปในโฟลเดอร์นั้นจะค้นไม่เจออีก ต้องการทำต่อหรือไม่')) return;
   $('cSave').disabled = true; say('mSet', 'กำลังบันทึก');
   try {
-    const o = await api('adminSet', { password, folders, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, watermark: $('cMark').checked, newPassword });
+    const o = await api('adminSet', { password, folders, threshold: Number($('cThr').value), maxResults: Number($('cMax').value), open: $('cOpen').checked, browse: $('cBrowse').checked, watermark: $('cMark').checked, newPassword });
     if (newPassword) {
       password = newPassword; $('pass').value = newPassword; $('cPass').value = $('cPass2').value = '';
       if ($('remember').checked) store.set(newPassword);

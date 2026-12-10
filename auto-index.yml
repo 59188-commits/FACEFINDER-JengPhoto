@@ -73,17 +73,58 @@ jobs:
           await faceapi.nets.faceRecognitionNet.loadFromDisk(models);
           parentPort.postMessage({ ready: true });
 
-          /* ทำเหมือนหน้าเว็บ: หมุนตาม EXIF, ย่อให้ด้านยาวไม่เกิน 1600, หาใบหน้าด้วย SSD ความมั่นใจ 0.45 */
+          /* หาใบหน้าให้ครบทั้งใบหน้าใหญ่และใบหน้าเล็กไกลๆ ในรูปหมู่:
+             ภาพหลักด้านยาวไม่เกิน 2400 (ใบหน้าถูกตัดจากภาพความละเอียดสูง) หาทั้งภาพก่อน แล้วหาซ้ำทีละช่อง 2x2 ที่ซ้อนกัน
+             ถ้าภาพมีหลายคนจะหาซ้ำแบบ 3x3 อีกรอบ จากนั้นรวมผลและตัดใบหน้าที่ซ้ำกัน ตัดใบหน้าที่เล็กเกินไปจนอ่านค่าไม่น่าเชื่อถือ */
+          const BASE = 2400, MIN_FACE = 24, CROWD = Number(process.env.CROWD || 2);   // มีใบหน้าตั้งแต่ CROWD ใบ ถือว่าเป็นรูปหมู่ และหาซ้ำแบบ 3x3
+          const FULL = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 100 });
+          const TILE = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 100 });
+          const grid = (W, H, n) => {
+            const tw = Math.ceil(W / (n - (n - 1) * 0.25)), th = Math.ceil(H / (n - (n - 1) * 0.25)), out = [];
+            for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+              const x = Math.min(W - tw, Math.round(c * tw * 0.75)), y = Math.min(H - th, Math.round(r * th * 0.75));
+              out.push({ x: Math.max(0, x), y: Math.max(0, y), w: Math.min(tw, W), h: Math.min(th, H) });
+            }
+            return out;
+          };
+          const overlap = (a, b) => {
+            const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            if (w <= 0 || h <= 0) return 0;
+            const i = w * h; return Math.max(i / (a.w * a.h + b.w * b.h - i), i / Math.min(a.w * a.h, b.w * b.h) * 0.8);
+          };
+          async function findFaces(input, W, H) {
+            const all = [];
+            const pass = async (t, opts, tile) => {
+              const found = await faceapi.detectAllFaces(t, opts).withFaceLandmarks().withFaceDescriptors();
+              for (const f of found) {
+                const b = f.detection.box, m = Math.max(4, b.width * 0.06);
+                if (tile) {                                            // ตัดใบหน้าที่ถูกขอบช่องตัดครึ่ง (ขอบจริงของภาพไม่นับ)
+                  if ((tile.x > 0 && b.x < m) || (tile.y > 0 && b.y < m) || (tile.x + tile.w < W && b.x + b.width > tile.w - m) || (tile.y + tile.h < H && b.y + b.height > tile.h - m)) continue;
+                }
+                if (b.width < MIN_FACE) continue;
+                all.push({ score: f.detection.score, x: b.x + (tile ? tile.x : 0), y: b.y + (tile ? tile.y : 0), w: b.width, h: b.height, d: f.descriptor });
+              }
+            };
+            await pass(input, FULL, null);
+            let passes = 1;
+            if (Math.max(W, H) >= 1200) {
+              const run = async n => { for (const t of grid(W, H, n)) { const s = tf.slice(input, [t.y, t.x, 0], [t.h, t.w, 3]); try { await pass(s, TILE, t); } finally { s.dispose(); } passes++; } };
+              await run(2);
+              if (all.length >= CROWD) await run(3);
+            }
+            all.sort((a, b) => b.score - a.score);
+            const kept = [];
+            for (const f of all) if (!kept.some(k => overlap(k, f) > 0.35)) kept.push(f);
+            return { kept, passes };
+          }
+
           parentPort.on('message', async ({ job, data }) => {
             try {
-              const img = sharp(Buffer.from(data)).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).removeAlpha();
-              const { data: px, info } = await img.raw().toBuffer({ resolveWithObject: true });
+              const { data: px, info } = await sharp(Buffer.from(data)).rotate().resize({ width: BASE, height: BASE, fit: 'inside', withoutEnlargement: true }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
               const input = tf.tensor3d(new Uint8Array(px), [info.height, info.width, 3], 'int32');
-              let found;
-              try {
-                found = await faceapi.detectAllFaces(input, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 100 })).withFaceLandmarks().withFaceDescriptors();
-              } finally { input.dispose(); }
-              parentPort.postMessage({ job, faces: found.map(f => Array.from(f.descriptor, x => +x.toFixed(5))) });
+              let r;
+              try { r = await findFaces(input, info.width, info.height); } finally { input.dispose(); }
+              parentPort.postMessage({ job, faces: r.kept.map(f => Array.from(f.d, x => +x.toFixed(5))), passes: r.passes });
             } catch (e) { parentPort.postMessage({ job, error: String(e && e.message || e) }); }
           });
           EOF
