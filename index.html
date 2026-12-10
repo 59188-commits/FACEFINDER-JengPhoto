@@ -81,6 +81,8 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain}
 .tile .more{background:var(--gold);color:#17130a;font-weight:500;padding:5px 11px}
 .tile .soft{top:44px;color:#ffc9a8}
 .tile{content-visibility:auto;touch-action:manipulation}
+.tile.ld{background:linear-gradient(100deg,#121212 30%,#262626 50%,#121212 70%) 0 0/200% 100%;animation:shimmer 1.3s linear infinite}
+#vResult.loading>:not(#browseLoad){display:none!important}
 button{touch-action:manipulation}
 #vScan .card{text-align:center}
 .scanbox{position:relative;width:min(100%,340px);aspect-ratio:1;margin:6px auto 0}
@@ -129,6 +131,13 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .pick:active{border-color:var(--gold)}
 .chosen{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:14px;font-size:14px}
 .chosen span{min-width:0;overflow-wrap:anywhere}.chosen .acts{display:flex;gap:8px;flex:none}.chosen button{width:auto;padding:7px 14px;font-size:14px}
+.fabdock{position:sticky;bottom:var(--tb,0px);height:0;z-index:5}
+.fab{position:absolute;right:0;bottom:16px;width:64px;height:64px;padding:0;border-radius:50%;display:grid;place-items:center;box-shadow:0 8px 24px #000a,0 0 0 1px #0006;animation:fabring 2.4s ease-out 3}
+.fab svg{width:32px;height:32px}
+.fab:active{transform:scale(.94)}
+@keyframes fabring{0%{box-shadow:0 8px 24px #000a,0 0 0 0 #d4af5f99}80%,100%{box-shadow:0 8px 24px #000a,0 0 0 18px #d4af5f00}}
+@media (prefers-reduced-motion:reduce){.fab{animation:none}}
+#moreBtn{width:calc(100% - 80px)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -189,9 +198,9 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 </section>
 
 <section id="vResult" hidden>
+  <div id="browseLoad" class="loader" role="status" hidden><div class="orb"><i></i><b></b></div><p id="blTitle">กำลังโหลดรูปของงาน</p><small id="blSub"></small></div>
   <h1 id="rTitle"></h1>
   <p class="sub" id="rSub">แตะที่รูปเพื่อดูภาพเต็มและบันทึก</p>
-  <button id="goScan" hidden style="max-width:480px;margin:0 0 12px">ค้นหารูปของฉันด้วยการสแกนหน้า</button>
   <p class="hint" id="relaxNote" hidden>ไม่พบรูปที่ตรงมาก จึงแสดงรูปที่ใบหน้าคล้ายคุณ อาจมีรูปของคนอื่นปนอยู่ ลองสแกนใหม่ในที่สว่างและมองตรงเพื่อให้แม่นขึ้น</p>
   <div class="row" style="max-width:480px"><button class="ghost" id="backBrowse" hidden>ดูรูปทั้งหมดของงาน</button><button class="ghost" id="again">สแกนใหม่</button><button class="ghost" id="out">ออกจากระบบ</button></div>
   <div id="tools">
@@ -202,6 +211,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   </div>
   <div class="grid" id="grid"></div>
   <button class="ghost" id="moreBtn" hidden style="max-width:480px;margin:14px 0 0">โหลดรูปเพิ่ม</button>
+  <div class="fabdock"><button id="goScan" class="fab" hidden aria-label="ค้นหารูปของฉันด้วยการสแกนหน้า" title="ค้นหารูปของฉันด้วยการสแกนหน้า"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.6M15 10v1.6M12 10.2v3.2h-1M9 15.4c.8.9 1.8 1.4 3 1.4s2.2-.5 3-1.4"/></svg></button></div>
   <div class="toolbar" id="toolbar">
     <div class="row"><button class="ghost" id="pickMode">เลือกรูป</button><button id="saveAll">บันทึกทั้งหมด</button></div>
     <div class="row" id="pickRow" hidden><button class="ghost" id="selAll">เลือกทั้งหมด</button><button id="saveSel" disabled>บันทึกที่เลือก</button></div>
@@ -546,8 +556,8 @@ async function loadBrowse(offset) {
   browseMode = true;
   if (!offset) {
     show('vResult'); session++; stopCam();
-    $('rTitle').textContent = 'กำลังโหลดรูปของงาน'; $('rSub').textContent = chosen.album; $('grid').textContent = ''; $('relaxNote').hidden = true;
-    $('toolbar').hidden = $('tools').hidden = true; $('goScan').hidden = true; $('moreBtn').hidden = true; $('backBrowse').hidden = true;
+    $('grid').textContent = ''; $('relaxNote').hidden = true; $('toolbar').hidden = $('tools').hidden = true; $('goScan').hidden = true; $('moreBtn').hidden = true; $('backBrowse').hidden = true;
+    $('blSub').textContent = chosen.album; $('browseLoad').hidden = false; $('vResult').classList.add('loading');
   } else { $('moreBtn').disabled = true; $('moreBtn').textContent = 'กำลังโหลด'; }
   try {
     const o = await api('browse', { album: chosen.album, code: chosen.code, offset, limit: 60 });
@@ -555,7 +565,7 @@ async function loadBrowse(offset) {
     browseTotal = o.total; browseMore = !!o.more; watermark = !!o.watermark;
     render(browseList, false, { browse: true, keep: offset > 0 });
   } catch (e) {
-    browseMode = false;
+    browseMode = false; $('browseLoad').hidden = true; $('vResult').classList.remove('loading');
     if (/รหัสของงาน|ผิดหลายครั้ง|หมดอายุ/.test(e.message)) { chosen.code = ''; startFlow(); setTimeout(() => say('mPick', e.message, true), 400); return; }
     $('moreBtn').disabled = false; $('moreBtn').textContent = 'โหลดรูปเพิ่ม';
     if (!offset) { openScan(); setTimeout(() => say('mScan', e.message, true), 400); }
@@ -620,7 +630,7 @@ $('pickCode').onsubmit = async e => {
   $('pickGo').disabled = false;
 };
 $('changeAlbum').onclick = startFlow;
-$('pLogo').style.backgroundImage = 'url("' + document.querySelector('header img').src + '")';
+document.querySelectorAll('.orb b').forEach(b => { b.style.backgroundImage = 'url("' + document.querySelector('header img').src + '")'; });
 $('fLogin').onsubmit = e => { e.preventDefault(); startFlow(); };
 
 function stopCam() { scanTok++; clearInterval(chase); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
@@ -923,12 +933,12 @@ $('tSimilar').onclick = () => { groupSimilar = !groupSimilar; $('tSimilar').setA
 $('tBlur').onclick = () => { blurLast = !blurLast; $('tBlur').setAttribute('aria-pressed', blurLast); arrange(); };
 
 function render(results, relaxed, opt) {
-  opt = opt || {}; browseMode = !!opt.browse;
+  opt = opt || {}; browseMode = !!opt.browse; $('browseLoad').hidden = true; $('vResult').classList.remove('loading');
   results = results.slice().sort((a, b) => (b.time || 0) - (a.time || 0)); // ใหม่อยู่บน เก่าอยู่ล่าง
   const mine = ++session; show('vResult');
   if (browseMode) {
     $('rTitle').textContent = results.length ? 'รูปทั้งหมดของงาน ' + chosen.album : 'งานนี้ยังไม่มีรูป';
-    $('rSub').textContent = results.length ? 'แสดง ' + results.length + (browseTotal > results.length ? ' จาก ' + browseTotal : '') + ' รูป แตะที่รูปเพื่อดูภาพเต็ม หรือกดปุ่มด้านล่างเพื่อสแกนหน้าและค้นหาเฉพาะรูปของคุณ' : 'ยังไม่มีรูปในงานนี้ กดปุ่มด้านล่างเพื่อสแกนหน้าและค้นหาเมื่อมีรูปแล้ว';
+    $('rSub').textContent = results.length ? 'แสดง ' + results.length + (browseTotal > results.length ? ' จาก ' + browseTotal : '') + ' รูป แตะที่รูปเพื่อดูภาพเต็ม หรือกดปุ่มสแกนหน้ามุมขวาล่างเพื่อค้นหาเฉพาะรูปของคุณ' : 'ยังไม่มีรูปในงานนี้ เมื่อมีรูปแล้วกดปุ่มสแกนหน้ามุมขวาล่างเพื่อค้นหา';
   } else {
     $('rTitle').textContent = results.length ? (relaxed ? 'พบรูปที่อาจเป็นคุณ ' : 'พบรูปของคุณ ') + results.length + ' รูป' : 'ยังไม่พบรูปของคุณ';
     $('rSub').textContent = 'แตะที่รูปเพื่อดูภาพเต็มและบันทึก';
@@ -946,7 +956,7 @@ function render(results, relaxed, opt) {
   if (wanted && !album && results.length) $('rTitle').textContent += ' (ไม่พบในงานที่เลือก จึงแสดงทุกงาน)'; $('toolbar').hidden = $('tools').hidden = !results.length;
   const queue = results.map(r => {
     const t = document.createElement('button'), img = new Image(), tag = document.createElement('b');
-    t.className = 'tile'; img.alt = r.name; tag.textContent = 'กำลังโหลด';
+    t.className = r.locked ? 'tile' : 'tile ld'; img.alt = r.name; tag.textContent = 'กำลังโหลด';
     const more = document.createElement('span'), soft = document.createElement('span');
     more.className = 'more'; more.setAttribute('role', 'button'); soft.className = 'soft'; soft.textContent = 'อาจเบลอ'; more.hidden = soft.hidden = true;
     t.append(img, tag, more, soft); $('grid').append(t); t.dataset.id = r.id;
@@ -963,12 +973,12 @@ function render(results, relaxed, opt) {
       try {
         let o = thumbCache.get(r.id);                   // รูปย่อที่เคยโหลดแล้วไม่ต้องโหลดซ้ำ (เช่นตอนกดโหลดรูปเพิ่ม หรือย้อนกลับมาหน้านี้)
         if (!o) { o = await api('image', { id: r.id, exp: r.exp, token: r.token }); if (thumbCache.size < 400) thumbCache.set(r.id, o); }
-        img.src = 'data:' + o.mime + ';base64,' + o.data;
+        img.src = 'data:' + o.mime + ';base64,' + o.data; t.classList.remove('ld');
         tag.textContent = [r.score ? (r.score === 'high' ? 'ตรงมาก' : 'อาจใช่') : '', r.time ? when(r.time) : '', r.album && !(browseMode && chosen.album) ? r.album : ''].filter(Boolean).join('\n');
         preview = img.src;
         try { await img.decode(); Object.assign(item, analyse(img)); } catch (e) {}
         if (analysed && mine === session) arrange();
-      } catch (e) { tag.textContent = 'แตะเพื่อลองใหม่'; retry = load; }
+      } catch (e) { t.classList.remove('ld'); tag.textContent = 'แตะเพื่อลองใหม่'; retry = load; }
     };
     item.load = load; item.setPreview = v => { preview = v; };
     return r.locked ? async () => {} : load;
@@ -1156,6 +1166,8 @@ async function saveMany(list) {
 $('close').onclick = () => $('view').close();
 $('again').onclick = () => browseMode ? startFlow() : openScan();
 $('goScan').onclick = () => openScan();
+/* ปุ่มสแกนหน้าลอยอยู่เหนือแถบ "เลือกรูป" เสมอ ไม่ว่าหน้าจะสั้นหรือยาว */
+new ResizeObserver(() => document.documentElement.style.setProperty('--tb', ($('toolbar').hidden ? 0 : $('toolbar').offsetHeight) + 'px')).observe($('toolbar'));
 $('backBrowse').onclick = () => enterEvent();
 $('moreBtn').onclick = () => loadBrowse(browseList.length);
 $('scanBack').onclick = () => enterEvent();
