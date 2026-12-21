@@ -1,56 +1,40 @@
 name: Jeng Photo auto index
 
-# ประมวลดัชนีใบหน้าบนคลาวด์ ทำงานเองแม้ปิดหน้าเว็บและปิดเครื่อง
+# ประมวลดัชนีใบหน้าบนคลาวด์ ทำงานเองแม้ปิดเครื่อง
+# วิธีทำงาน: รอบนี้เฝ้าโฟลเดอร์รูปต่อเนื่องราว 5 ชั่วโมงครึ่ง ตรวจทุก 30 วินาที เจอรูปใหม่ก็ประมวลผลทันที
+# ใกล้หมดเวลาจะสั่งรอบถัดไปให้เริ่มต่อเอง ส่วน schedule ทุก 10 นาทีเป็นตัวสำรองปลุกใหม่ถ้าสายพานขาด
+# ต้องวางไฟล์นี้ที่ .github/workflows/auto-index.yml และตั้ง secret ADMIN_PASSWORD
+# หมายเหตุ: ใช้เวลาเครื่องรันตลอดเวลา ฟรีไม่จำกัดเฉพาะ repo แบบ public (ถ้าเป็น private ดูหมายเหตุท้ายไฟล์)
 on:
   schedule:
-    - cron: '7,37 * * * *'   # ตรวจทุก 30 นาที ถ้าไม่มีรูปใหม่จะจบภายในไม่กี่วินาที
+    - cron: '*/10 * * * *'
   workflow_dispatch:          # กด Run workflow เพื่อเริ่มทันที
 
-permissions: {}
+permissions:
+  actions: write              # ให้รอบนี้สั่งรอบถัดไปได้
 
 concurrency:
   group: auto-index
+  cancel-in-progress: false   # มีรอบเดียวทำงานเสมอ รอบใหม่รอคิว ไม่ตัดรอบที่กำลังประมวลผล
 
 jobs:
   index:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 355
     env:
       API_URL: https://script.google.com/macros/s/AKfycbxUyMt-dX0IPD568AuJlGhs9gX2cnrBT2vRVMhmJ9fyVw-7GpCp3DTt8ThfDY4Q0Ohv/exec
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-      MAX_MINUTES: 320
+      GH_TOKEN: ${{ github.token }}
+      POLL_SECONDS: 30        # ตรวจรูปใหม่ทุกกี่วินาที (ต่ำสุด 10) ถ้า Apps Script ขึ้นโควตาเต็มให้เพิ่มค่านี้
+      WATCH_MINUTES: 340      # เฝ้านานกี่นาทีต่อรอบก่อนส่งต่อ (ห้ามเกิน timeout-minutes)
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Check for new photos
-        id: check
+      - name: Write scripts
         run: |
-          cat > check.mjs <<'EOF'
-          import { appendFileSync } from 'node:fs';
-          async function api(action) {
-            const res = await fetch(process.env.API_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action, password: process.env.ADMIN_PASSWORD })
-            });
-            const out = await res.json();
-            if (!out.ok) throw new Error(out.error);
-            return out;
-          }
-          if (!process.env.ADMIN_PASSWORD) throw new Error('ยังไม่ได้ตั้ง secret ADMIN_PASSWORD');
-          await api('adminPrune');
-          const { pending } = await api('adminList');
-          console.log('pending:', pending.length);
-          appendFileSync(process.env.GITHUB_OUTPUT, 'pending=' + pending.length + '\n');
-          EOF
-          node check.mjs
-
-      - name: Install indexer
-        if: steps.check.outputs.pending != '0'
-        run: |
-          mkdir idx
+          mkdir -p idx
           cat > idx/package.json <<'EOF'
           { "name": "jengphoto-indexer", "private": true, "type": "module",
             "dependencies": { "@vladmandic/face-api": "1.7.15", "@tensorflow/tfjs": "4.22.0", "@tensorflow/tfjs-backend-wasm": "4.22.0", "sharp": "0.33.5" } }
@@ -187,11 +171,14 @@ jobs:
               flushing = flushing.then(async () => {
                 try { await api('adminSaveBatch', { items }); }
                 catch (e) {
-                  if (!/คำสั่งไม่ถูกต้อง/.test(e.message)) throw e;  // Code.gs เก่า: บันทึกทีละไฟล์
-                  for (const it of items) await api('adminSave', { id: it.id, name: it.name, version: it.version, descriptors: it.descriptors });
+                  if (/คำสั่งไม่ถูกต้อง/.test(e.message)) {          // Code.gs เก่า: บันทึกทีละไฟล์
+                    for (const it of items) await api('adminSave', { id: it.id, name: it.name, version: it.version, descriptors: it.descriptors });
+                  } else if (e.fatal) throw e;
+                  else { console.warn('บันทึกไม่สำเร็จ จะลองใหม่: ' + e.message); results.unshift(...items); }
                 }
               });
             };
+            const ticker = setInterval(flush, 8000);               // ส่งผลขึ้นเว็บทุก 8 วินาที ไม่ต้องรอครบชุด
             const fetcher = async () => {
               while (queue.length && Date.now() < DEADLINE) {
                 const f = queue.shift(), key = f.id + ':' + f.version;
@@ -212,8 +199,9 @@ jobs:
                 }
               }
             };
-            await Promise.all(Array.from({ length: FETCHERS }, fetcher));
-            flush(); await flushing;
+            try { await Promise.all(Array.from({ length: FETCHERS }, fetcher)); }
+            finally { clearInterval(ticker); }
+            for (let i = 0; i < 5; i++) { flush(); await flushing; if (!results.length) break; }
             return list.length;
           }
 
@@ -230,8 +218,110 @@ jobs:
             await Promise.all(pool.map(w => w.terminate()));
           }
           EOF
-          cd idx && npm install --no-audit --no-fund --silent
+          cat > idx/watch.mjs <<'EOF'
+          import { spawn } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
 
-      - name: Index photos
-        if: steps.check.outputs.pending != '0'
-        run: node idx/indexer.mjs
+          const { API_URL, ADMIN_PASSWORD, GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_WORKFLOW_REF } = process.env;
+          if (!API_URL || !ADMIN_PASSWORD) throw new Error('ยังไม่ได้ตั้ง secret ADMIN_PASSWORD');
+          const POLL = Math.max(10, Number(process.env.POLL_SECONDS) || 30) * 1000;
+          const WATCH_MIN = Number(process.env.WATCH_MINUTES) || 340;
+          const END = Date.now() + WATCH_MIN * 60000;
+          const STUCK_MS = 30 * 60000;
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const key = f => f.id + ':' + f.version;
+          const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+          async function api(action) {
+            const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, password: ADMIN_PASSWORD }) });
+            const out = await res.json();
+            if (!out.ok) throw Object.assign(new Error(out.error), { fatal: /รหัส/.test(out.error) });
+            return out;
+          }
+
+          function runIndexer() {
+            return new Promise(resolve => {
+              const left = Math.max(1, Math.floor((END - Date.now()) / 60000));
+              const p = spawn(process.execPath, ['idx/indexer.mjs'], { stdio: 'inherit', env: { ...process.env, MAX_MINUTES: String(left) } });
+              p.on('error', e => { log('เริ่มตัวประมวลผลไม่สำเร็จ: ' + e.message); resolve(1); });
+              p.on('exit', code => resolve(code));
+            });
+          }
+
+          /* ส่งต่อให้รอบถัดไปเริ่มเอง (รอคิวอยู่จนรอบนี้จบ) จึงไม่มีช่วงที่ไม่มีใครเฝ้า */
+          async function relay() {
+            if (!GH_TOKEN || !GITHUB_REPOSITORY) return;
+            const file = (GITHUB_WORKFLOW_REF || '').split('@')[0].split('/').pop() || 'auto-index.yml';
+            const base = process.env.GITHUB_API_URL || 'https://api.github.com';
+            try {
+              const res = await fetch(base + '/repos/' + GITHUB_REPOSITORY + '/actions/workflows/' + file + '/dispatches', {
+                method: 'POST',
+                headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ref: GITHUB_REF_NAME || 'main' })
+              });
+              log('ส่งต่อให้รอบถัดไป HTTP ' + res.status + (res.status === 204 ? '' : ' (ถ้าไม่สำเร็จ schedule จะปลุกให้เองภายใน 10 นาที)'));
+            } catch (e) { log('ส่งต่อรอบถัดไปไม่สำเร็จ ให้ schedule ปลุกแทน: ' + e.message); }
+          }
+
+          log('เริ่มเฝ้ารูปใหม่ ตรวจทุก ' + POLL / 1000 + ' วินาที ต่อเนื่องไม่เกิน ' + WATCH_MIN + ' นาที');
+          try { await api('adminPrune'); } catch (e) { if (e.fatal) throw e; log('adminPrune ไม่สำเร็จ: ' + e.message); }
+
+          const stuck = new Map();      // รูปที่ประมวลผลไม่ผ่าน พัก 30 นาทีแล้วค่อยลองใหม่ ไม่วนซ้ำจนกินเครื่อง
+          let errors = 0, lastNote = 0;
+          while (Date.now() < END) {
+            let list;
+            try {
+              const { pending } = await api('adminList');
+              for (const [k, t] of stuck) if (Date.now() - t > STUCK_MS) stuck.delete(k);
+              list = pending.filter(f => !stuck.has(key(f)));
+              errors = 0;
+            } catch (e) {
+              if (e.fatal) throw e;
+              errors++;
+              log('ตรวจรูปใหม่ไม่สำเร็จ (' + errors + '): ' + e.message);
+              await sleep(Math.min(5 * 60000, POLL * 2 ** errors));
+              continue;
+            }
+            if (list.length) {
+              log('พบรูปใหม่ ' + list.length + ' รูป เริ่มประมวลผล');
+              const code = await runIndexer();
+              const before = new Set(list.map(key));
+              let left = null;
+              try { left = (await api('adminList')).pending.filter(f => before.has(key(f))); } catch { /* ไว้ตรวจรอบหน้า */ }
+              if (left && left.length === before.size) {
+                for (const f of left) stuck.set(key(f), Date.now());
+                log('ไม่มีรูปที่ประมวลผลสำเร็จ (exit ' + code + ') พักรูปเหล่านี้ 30 นาทีแล้วค่อยลองใหม่');
+              }
+              continue;
+            }
+            if (Date.now() - lastNote > 5 * 60000) { lastNote = Date.now(); log('ไม่มีรูปใหม่ เฝ้าต่อ' + (stuck.size ? ' (พักอยู่ ' + stuck.size + ' รูป)' : '')); }
+            await sleep(POLL);
+          }
+          await relay();
+          log('จบรอบเฝ้า');
+          EOF
+
+      # เก็บไลบรารีไว้ในแคช รอบถัดไปไม่ต้องดาวน์โหลดใหม่
+      - name: Restore dependency cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: idx/node_modules
+          key: idx-deps-${{ runner.os }}-node22-${{ hashFiles('idx/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cd idx && npm install --no-audit --no-fund --silent
+
+      - name: Save dependency cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: idx/node_modules
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Watch and index
+        run: node idx/watch.mjs
+
+# ถ้าเปลี่ยน repo เป็น private: เวลาที่ใช้จะนับโควตาฟรี 2,000 นาทีต่อเดือน โหมดเฝ้าต่อเนื่องนี้จะใช้หมดภายในไม่ถึง 2 วัน
+# ให้เปลี่ยน cron เป็น '7,37 * * * *' และ WATCH_MINUTES เป็น 1 เพื่อกลับไปตรวจทุก 30 นาที
