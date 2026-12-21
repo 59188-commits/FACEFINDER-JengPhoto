@@ -1,7 +1,8 @@
 name: Jeng Photo auto index
 
 # ประมวลดัชนีใบหน้าบนคลาวด์ ทำงานเองแม้ปิดเครื่อง
-# วิธีทำงาน: รอบนี้เฝ้าโฟลเดอร์รูปต่อเนื่องราว 5 ชั่วโมงครึ่ง ตรวจทุก 30 วินาที เจอรูปใหม่ก็ประมวลผลทันที
+# วิธีทำงาน: รอบนี้เฝ้าโฟลเดอร์รูปต่อเนื่องราว 5 ชั่วโมงครึ่ง ถามเบา ๆ ทุก 30 วินาทีว่ามีรูปใหม่ไหม (คำสั่ง adminChanged) เจอแล้วประมวลผลทันที
+# และไล่รายการเต็มทุก 30 นาทีกันตกหล่น (ถ้า Apps Script ยังไม่มี adminChanged จะตรวจเต็มทุก 5 นาทีแทน)
 # ใกล้หมดเวลาจะสั่งรอบถัดไปให้เริ่มต่อเอง ส่วน schedule ทุก 10 นาทีเป็นตัวสำรองปลุกใหม่ถ้าสายพานขาด
 # ต้องวางไฟล์นี้ที่ .github/workflows/auto-index.yml และตั้ง secret ADMIN_PASSWORD
 # หมายเหตุ: ใช้เวลาเครื่องรันตลอดเวลา ฟรีไม่จำกัดเฉพาะ repo แบบ public (ถ้าเป็น private ดูหมายเหตุท้ายไฟล์)
@@ -25,7 +26,7 @@ jobs:
       API_URL: https://script.google.com/macros/s/AKfycbxUyMt-dX0IPD568AuJlGhs9gX2cnrBT2vRVMhmJ9fyVw-7GpCp3DTt8ThfDY4Q0Ohv/exec
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
-      POLL_SECONDS: 30        # ตรวจรูปใหม่ทุกกี่วินาที (ต่ำสุด 10) ถ้า Apps Script ขึ้นโควตาเต็มให้เพิ่มค่านี้
+      POLL_SECONDS: 30        # ถามหารูปใหม่ทุกกี่วินาที (ต่ำสุด 10) เรียกเบา ๆ ไม่ไล่อ่านโฟลเดอร์
       WATCH_MINUTES: 340      # เฝ้านานกี่นาทีต่อรอบก่อนส่งต่อ (ห้ามเกิน timeout-minutes)
     steps:
       - uses: actions/setup-node@v4
@@ -228,12 +229,14 @@ jobs:
           const WATCH_MIN = Number(process.env.WATCH_MINUTES) || 340;
           const END = Date.now() + WATCH_MIN * 60000;
           const STUCK_MS = 30 * 60000;
+          const FULL_MS = (Number(process.env.FULL_SWEEP_MINUTES) || 30) * 60000;     // ไล่ทั้งโฟลเดอร์ทุกกี่นาที (กันกรณีย้ายไฟล์เข้าโฟลเดอร์)
+          const SLOW_MS = Math.max(60, Number(process.env.SLOW_POLL_SECONDS) || 300) * 1000;  // ถ้า Apps Script ยังไม่มี adminChanged
           const sleep = ms => new Promise(r => setTimeout(r, ms));
           const key = f => f.id + ':' + f.version;
           const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-          async function api(action) {
-            const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, password: ADMIN_PASSWORD }) });
+          async function api(action, extra = {}) {
+            const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...extra, action, password: ADMIN_PASSWORD }) });
             const out = await res.json();
             if (!out.ok) throw Object.assign(new Error(out.error), { fatal: /รหัส/.test(out.error) });
             return out;
@@ -267,13 +270,30 @@ jobs:
           try { await api('adminPrune'); } catch (e) { if (e.fatal) throw e; log('adminPrune ไม่สำเร็จ: ' + e.message); }
 
           const stuck = new Map();      // รูปที่ประมวลผลไม่ผ่าน พัก 30 นาทีแล้วค่อยลองใหม่ ไม่วนซ้ำจนกินเครื่อง
-          let errors = 0, lastNote = 0;
+          let errors = 0, lastNote = 0, lastFull = 0, since = 0, fast = true;
           while (Date.now() < END) {
-            let list;
+            let list = [];
             try {
-              const { pending } = await api('adminList');
-              for (const [k, t] of stuck) if (Date.now() - t > STUCK_MS) stuck.delete(k);
-              list = pending.filter(f => !stuck.has(key(f)));
+              // ทางเร็ว: ถามเบา ๆ ว่ามีรูปใหม่ไหม (adminChanged ใช้ Drive API ครั้งเดียว) เจอแล้วค่อยไล่รายการเต็ม
+              let needFull = Date.now() - lastFull > FULL_MS;
+              if (fast) {
+                try {
+                  const r = await api('adminChanged', { since });
+                  since = Math.max(0, Number(r.now) - 20000);
+                  if (r.changed) needFull = true;
+                } catch (e) {
+                  if (e.fatal) throw e;
+                  if (!/คำสั่งไม่ถูกต้อง/.test(e.message)) throw e;
+                  fast = false;
+                  log('Apps Script ยังไม่มีคำสั่ง adminChanged จึงตรวจแบบเต็มทุก ' + SLOW_MS / 1000 + ' วินาทีแทน (เพิ่มโค้ดตามที่แนะนำแล้วจะเร็วขึ้น)');
+                }
+              } else needFull = needFull || Date.now() - lastFull > SLOW_MS - 1000;
+              if (needFull) {
+                const { pending } = await api('adminList');
+                lastFull = Date.now();
+                for (const [k, t] of stuck) if (Date.now() - t > STUCK_MS) stuck.delete(k);
+                list = pending.filter(f => !stuck.has(key(f)));
+              }
               errors = 0;
             } catch (e) {
               if (e.fatal) throw e;
@@ -288,6 +308,7 @@ jobs:
               const before = new Set(list.map(key));
               let left = null;
               try { left = (await api('adminList')).pending.filter(f => before.has(key(f))); } catch { /* ไว้ตรวจรอบหน้า */ }
+              lastFull = Date.now();
               if (left && left.length === before.size) {
                 for (const f of left) stuck.set(key(f), Date.now());
                 log('ไม่มีรูปที่ประมวลผลสำเร็จ (exit ' + code + ') พักรูปเหล่านี้ 30 นาทีแล้วค่อยลองใหม่');
@@ -295,7 +316,7 @@ jobs:
               continue;
             }
             if (Date.now() - lastNote > 5 * 60000) { lastNote = Date.now(); log('ไม่มีรูปใหม่ เฝ้าต่อ' + (stuck.size ? ' (พักอยู่ ' + stuck.size + ' รูป)' : '')); }
-            await sleep(POLL);
+            await sleep(fast ? POLL : SLOW_MS);
           }
           await relay();
           log('จบรอบเฝ้า');
