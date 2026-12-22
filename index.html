@@ -232,7 +232,7 @@ header::before{content:"";position:absolute;inset:0 calc(50% - 50vw);z-index:-1;
 #story .w.hl{color:#f0d79a}
 
 /* ฉากที่ 3: การ์ดซ้อนกัน */
-#story .stackwrap{max-width:560px;margin:0 auto;padding:12vh 20px 22vh}
+#story .stackwrap{max-width:560px;margin:0 auto;padding:12vh 20px 8vh}
 #story .stackwrap .eyebrow{text-align:center;margin-bottom:6vh}
 #story .step{position:sticky;top:calc(84px + var(--i)*16px);margin-bottom:30vh;padding:26px 24px 28px;border-radius:28px;transform-origin:50% 0;
   background:linear-gradient(160deg,#1c1911,#100e0a);border:1px solid rgba(212,175,97,.24);box-shadow:0 30px 70px -26px #000,inset 0 1px 0 rgba(255,255,255,.07);
@@ -247,7 +247,7 @@ header::before{content:"";position:absolute;inset:0 calc(50% - 50vw);z-index:-1;
 #story .step p{color:#aeaba3;font-size:15.5px;margin:0}
 
 /* ฉากที่ 4: ราคาและโปรโมชั่น */
-#story .pricing{max-width:560px;margin:0 auto;padding:4vh 20px 26vh;text-align:center}
+#story .pricing{max-width:560px;margin:0 auto;padding:2vh 20px 9vh;text-align:center}
 #story .pricing .eyebrow{margin-bottom:10px;text-indent:.42em}
 #story .pricing h2{font-weight:600;font-size:clamp(26px,7vw,38px);line-height:1.35;margin:0 0 5vh}
 #story .posters{--v:0;position:relative;max-width:520px;height:min(112vw,620px);margin:0 auto 5vh}
@@ -285,8 +285,8 @@ header::before{content:"";position:absolute;inset:0 calc(50% - 50vw);z-index:-1;
 #story.rm .posters{--v:1}
 
 /* ม่านการ์ดเริ่มค้นหา ลอยขึ้นมาซ้อนฉากด้านบน */
-#vLogin.epic .card{position:relative;z-index:6;margin-top:-14vh;border-radius:30px;border-color:rgba(212,175,97,.3);background:linear-gradient(180deg,#181610,#12100c);box-shadow:0 -34px 90px -24px #000,0 40px 80px -40px #000;
-  transform:translate3d(0,calc((1 - var(--r,1))*70px),0) scale(calc(.93 + var(--r,1)*.07));opacity:calc(.25 + var(--r,1)*.75)}
+#vLogin.epic .card{position:relative;z-index:6;margin-top:-3vh;border-radius:30px;border-color:rgba(212,175,97,.3);background:linear-gradient(180deg,#181610,#12100c);box-shadow:0 -34px 90px -24px #000,0 40px 80px -40px #000;
+  transform:translate3d(0,calc((1 - var(--r,1))*36px),0) scale(calc(.95 + var(--r,1)*.05));opacity:calc(.5 + var(--r,1)*.5)}
 #vLogin.epic.short .card{margin-top:0}
 
 @keyframes epicRise{to{transform:translate3d(0,0,0)}}
@@ -1942,7 +1942,7 @@ if (store.get()) {
       posters.style.setProperty('--v', clamp((vh - posters.getBoundingClientRect().top) / (vh * 0.8)).toFixed(3));
     }
     if (card) {
-      var t = clamp((vh - card.getBoundingClientRect().top) / (vh * 0.7));
+      var t = clamp((vh - card.getBoundingClientRect().top) / (vh * 0.5));
       cr += (t - cr) * 0.2;
       if (Math.abs(t - cr) > 0.002) moving = true; else cr = t;
       card.style.setProperty('--r', cr.toFixed(3));
